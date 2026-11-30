@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { APP_BASE_NAME } from "../../branding";
 import {
   __resetClientSettingsPersistenceForTests,
   updateClientSettings,
@@ -462,9 +463,9 @@ it("names a duplicated theme in the UI language", async () => {
     </GTProvider>,
   );
 
-  await page.getByRole("button", { name: "T3 Code duplizieren" }).click();
+  await page.getByRole("button", { name: `${APP_BASE_NAME} duplizieren` }).click();
 
-  expect(useThemeEditorStore.getState().session?.seedName).toBe("T3 Code Kopie");
+  expect(useThemeEditorStore.getState().session?.seedName).toBe(`${APP_BASE_NAME} Kopie`);
 });
 
 it.each(["failed read", "batch install"])(
