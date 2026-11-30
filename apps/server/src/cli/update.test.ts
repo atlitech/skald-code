@@ -1510,6 +1510,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         channel: undefined,
         requestedVersion: "99.0.0",
         allowDowngrade: false,
+        allowUnadmitted: false,
         assumeYes: true,
       }).pipe(
         Effect.flip,
@@ -1565,6 +1566,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         channel: undefined,
         requestedVersion: "99.0.0",
         allowDowngrade: false,
+        allowUnadmitted: false,
         assumeYes: true,
       }).pipe(
         Effect.flip,

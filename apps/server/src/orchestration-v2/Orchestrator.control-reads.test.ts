@@ -3727,11 +3727,19 @@ it.effect(
         commandId: CommandId.make("delete-group-parent"),
         threadId: parentId,
       });
+      const deletedThreads = new Set([
+        parentId,
+        childId,
+        siblingId,
+        sideChatId,
+        invalidParentId("subagent"),
+        invalidParentId("sidechat"),
+      ]);
       assert.deepEqual(
         new Set(deletion.storedEvents.map(({ event }) => event.threadId)),
-        new Set([parentId, childId, siblingId, sideChatId]),
+        deletedThreads,
       );
-      for (const threadId of [parentId, childId, siblingId, sideChatId]) {
+      for (const threadId of deletedThreads) {
         assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
       }
       const unrelated = yield* projections.getThread(otherId);

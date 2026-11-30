@@ -2371,6 +2371,7 @@ it.effect("preserves the grouping parent when launching through RPC", () =>
       layerUnusedConfigRpcServices,
       Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({ enqueueCommand: (effect) => effect }),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" as const }),
         checkWorktreeBase: () => Effect.void,
         launch: (input) =>
           Queue.offer(parents, input.groupingParentThreadId).pipe(

@@ -1143,31 +1143,40 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     }),
   );
 
-  it.effect("treats a missing preview release in the GitHub API as unpublished", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-preview-missing-" });
-      const previewVersion = "1.2.4-preview.20261112.9999";
-      const httpClient = HttpClient.make((request) =>
-        Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([]))),
-      );
+  it.effect.each([
+    { version: "1.2.4-preview.20261112.9999", repository: "pingdotgg/t3code" },
+    { version: "1.2.4-atli.2", repository: "atlitech/skald-code" },
+  ])(
+    "treats a missing $version release in its GitHub repository as unpublished",
+    ({ version, repository }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-preview-missing-" });
+        const httpClient = HttpClient.make((request) => {
+          if (new URL(request.url).hostname === "github.com")
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
+            );
+          assert.equal(new URL(request.url).pathname, `/repos/${repository}/releases`);
+          return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([])));
+        });
 
-      const error = yield* ensurePinnedRuntimeInstalled({
-        baseDir,
-        version: previewVersion,
-        fs,
-        path,
-        platform: "linux",
-        arch: "x64",
-        httpClient,
-        githubToken: "gh-secret",
-        runner: extractingRunner(fs, path),
-        validate: () => Effect.void,
-      }).pipe(Effect.flip);
+        const error = yield* ensurePinnedRuntimeInstalled({
+          baseDir,
+          version,
+          fs,
+          path,
+          platform: "linux",
+          arch: "x64",
+          httpClient,
+          githubToken: "gh-secret",
+          runner: extractingRunner(fs, path),
+          validate: () => Effect.void,
+        }).pipe(Effect.flip);
 
-      assert.isTrue(isUnpublishedRelease(error));
-    }),
+        assert.isTrue(isUnpublishedRelease(error));
+      }),
   );
 });
 
