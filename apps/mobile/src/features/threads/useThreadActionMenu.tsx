@@ -50,6 +50,7 @@ export function useThreadActionMenu(input: {
     | "reorder"
   >;
   readonly now: string;
+  readonly resolvedSnoozePresets?: ReturnType<typeof resolveThreadListV2SnoozePresets> | undefined;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly actions: {
     readonly newThreadOnBranch: ThreadAction;
@@ -107,14 +108,16 @@ export function useThreadActionMenu(input: {
     setCustomSnoozeOpen(false);
     setParentPickerOpen(false);
   }
-  const presets = resolveThreadListV2SnoozePresets(
-    {
-      secondary: state.snoozeSupported && state.snoozable ? "snooze" : null,
-      now: input.now,
-      presets: input.snoozePresets,
-    },
-    m,
-  );
+  const presets =
+    input.resolvedSnoozePresets ??
+    resolveThreadListV2SnoozePresets(
+      {
+        secondary: state.snoozeSupported && state.snoozable ? "snooze" : null,
+        now: input.now,
+        presets: input.snoozePresets,
+      },
+      m,
+    );
   const menuActions = thread
     ? buildThreadActionMenu(
         {

@@ -420,6 +420,98 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a change to a thread's tool overrides waits for its work and replaces its session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:tool-overrides");
+    const sessionId = ProviderSessionId.make("session:tool-overrides");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-tool-overrides"),
+      threadId,
+      projectId: ProjectId.make("project:tool-overrides"),
+      title: "Tools",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("session:tool-overrides"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const request = (status: "pending" | "resolved") =>
+      projections.apply({
+        id: EventId.make(`request:tool-overrides:${status}`),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make("tool-overrides"),
+          nodeId: NodeId.make("node:tool-overrides"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status,
+          responseCapability: {
+            type: "live",
+            providerSessionId: sessionId,
+            supportsFeedback: false,
+          },
+          createdAt: now,
+          resolvedAt: status === "resolved" ? now : null,
+        },
+      });
+    const setOverrides = (commandId: CommandId) =>
+      orchestrator.dispatch({
+        type: "thread.tool-overrides.set",
+        commandId,
+        threadId,
+        toolOverrides: { mcpServers: { github: true } },
+      });
+
+    yield* request("pending");
+    const busy = CommandId.make("tool-overrides:busy");
+    assert.isTrue(Result.isFailure(yield* setOverrides(busy).pipe(Effect.result)));
+    assert.deepEqual(yield* outbox.listByCommandId(busy), []);
+
+    yield* request("resolved");
+    const changed = CommandId.make("tool-overrides:changed");
+    yield* setOverrides(changed);
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.toolOverrides, {
+      mcpServers: { github: true },
+    });
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(changed)).map((effect) => effect.request),
+      [{ type: "provider-session.detach", providerSessionId: sessionId, detail: "Tools changed." }],
+    );
+    // The same switches again leave the session alone.
+    const unchanged = CommandId.make("tool-overrides:unchanged");
+    yield* setOverrides(unchanged);
+    assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("marks a never-visited thread's first completion unread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3635,11 +3727,19 @@ it.effect(
         commandId: CommandId.make("delete-group-parent"),
         threadId: parentId,
       });
+      const deletedThreads = new Set([
+        parentId,
+        childId,
+        siblingId,
+        sideChatId,
+        invalidParentId("subagent"),
+        invalidParentId("sidechat"),
+      ]);
       assert.deepEqual(
         new Set(deletion.storedEvents.map(({ event }) => event.threadId)),
-        new Set([parentId, childId, siblingId, sideChatId]),
+        deletedThreads,
       );
-      for (const threadId of [parentId, childId, siblingId, sideChatId]) {
+      for (const threadId of deletedThreads) {
         assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
       }
       const unrelated = yield* projections.getThread(otherId);

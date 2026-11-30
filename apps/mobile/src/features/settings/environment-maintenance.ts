@@ -85,7 +85,7 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
         ),
         ([, tag_name = ""]) => ({ tag_name }),
       );
-  let version = newestCliReleaseVersion(releases, channel, currentVersion);
+  let version = newestCliReleaseVersion(releases, channel, { currentVersion });
 
   // The feed only includes ten releases, so later nightlies can displace a published preview.
   for (let page = 1; version === undefined; page++) {
@@ -95,7 +95,7 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
       signal,
     );
     const releases = decodeReleases(await response.json());
-    version = newestCliReleaseVersion(releases, channel, currentVersion);
+    version = newestCliReleaseVersion(releases, channel, { currentVersion });
     if (releases.length < 100) break;
   }
 
