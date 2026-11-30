@@ -7,6 +7,7 @@ import { type ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { useThreadHtmlPreviewTheme } from "../../hooks/useHtmlRenderTheme";
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { useUiStateStore } from "../../uiStateStore";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
@@ -36,5 +37,6 @@ const threadVisitTracker = createThreadVisitTracker({
 export function ThreadVisitWatermark(props: { readonly threadRef: ScopedThreadRef }) {
   const background = use(BackgroundThreadContext);
   useAtomMount(threadVisitTracker(background ? null : props.threadRef));
+  useThreadHtmlPreviewTheme(props.threadRef);
   return null;
 }

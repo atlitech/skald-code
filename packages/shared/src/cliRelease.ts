@@ -142,20 +142,21 @@ export function cliReleaseIndexPageUrl(page: number, currentVersion = ""): strin
   return `https://api.github.com/repos/${cliReleaseRepository(currentVersion)}/releases?per_page=100&page=${page}`;
 }
 
-/** Draft assets are not downloadable. */
+/** Draft assets are not publicly downloadable; include them only when authenticated. */
 export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
     readonly tag_name: string;
     readonly draft?: boolean | undefined;
   }>,
   channel: CliReleaseChannel,
-  currentVersion = "",
+  options?: { readonly includeDrafts?: boolean; readonly currentVersion?: string },
 ): string | undefined {
   for (const release of releases) {
-    if (release.draft) continue;
+    if (release.draft && options?.includeDrafts !== true) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
     if (version === undefined) continue;
-    if (isForkReleaseVersion(version) !== isForkReleaseVersion(currentVersion)) continue;
+    if (isForkReleaseVersion(version) !== isForkReleaseVersion(options?.currentVersion ?? ""))
+      continue;
     if (cliReleaseChannelOf(version) === channel) return version;
   }
   return undefined;

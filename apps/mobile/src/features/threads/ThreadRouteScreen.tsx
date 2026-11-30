@@ -950,9 +950,9 @@ function ThreadRouteContent(
     preparing:
       composer.selectedThreadActivityRun?.status === "preparing" ||
       selectedThread?.runtime?.status === "preparing" ||
-      selectedThread?.worktreePath != null ||
       (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
+    hasWorktree: selectedThread?.worktreePath != null,
     runs: selectedThreadDetail?.runs ?? [],
     followUpSent:
       composer.selectedThreadFeed.filter(
@@ -1113,6 +1113,7 @@ function ThreadRouteContent(
       {customSnoozeSheet}
       {parentPickerSheet}
       <ThreadUndoNotice
+        onOpenThread={(params) => selectDetail({ name: "Thread", params })}
         visible={routeFocused && !panes.primarySidebarVisible && !props.inspectorPresentation}
       />
       <GitActionProgressOverlay
