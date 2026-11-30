@@ -321,6 +321,32 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
 
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "puts the helper socket in the service runtime directory and preserves command TMPDIR",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const runtime = yield* fs.makeTempDirectoryScoped({ directory: "/tmp", prefix: "t3-run-" });
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-job-" });
+        const environment = {
+          ...(yield* HostProcess.Environment),
+          T3CODE_PROCESS_SOCKET_DIR: runtime,
+        };
+        const context = yield* Layer.build(layerLaunched).pipe(
+          Effect.provideService(HostProcess.Environment, environment),
+        );
+        const runner = Context.get(context, ProcessRunner.ProcessRunner);
+        const result = yield* runner.run({
+          command: "printenv",
+          args: ["TMPDIR"],
+          env: { TMPDIR: tmp },
+        });
+        expect(result.stdout.trim()).toBe(tmp);
+        const [directory] = yield* fs.readDirectory(runtime);
+        expect((yield* fs.stat(`${runtime}/${directory}/socket`)).type).toBe("Socket");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   // Node throws some spawn errnos, such as ENOMEM, instead of emitting "error".
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "runs commands natively when starting the helper throws",
