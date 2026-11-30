@@ -433,6 +433,7 @@ setInterval(() => {}, 1_000);
           PATH: "inherited-path",
           T3CODE_HOME: root,
           T3_BOOT_SERVICE_UNIT: "managed-unit",
+          T3CODE_PROCESS_SOCKET_DIR: "/run/user/1000/t3code",
           T3_SERVICE_LAUNCHER_CONTEXT: "managed-context",
           T3CODE_PORT: "ambient",
         });
@@ -453,6 +454,7 @@ setInterval(() => {}, 1_000);
             "T3CODE_HOME=/bad",
             "t3code_home=/bad",
             "T3_BOOT_SERVICE_UNIT=bad",
+            "T3CODE_PROCESS_SOCKET_DIR=/bad",
             "t3_boot_service_unit=bad",
             "T3_SERVICE_LAUNCHER_CONTEXT=bad",
             "t3_service_launcher_context=bad",

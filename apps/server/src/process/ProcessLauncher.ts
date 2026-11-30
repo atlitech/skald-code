@@ -28,12 +28,14 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout
   ).pipe(Context.add(ProcessLauncher, { currentPid: Effect.undefined }));
   if ((yield* HostProcess.Platform) !== "linux") return fallback;
 
+  const environment = yield* HostProcess.Environment;
   const helper = NodeChildProcessSpawner.layerProxyProcess({
+    socketDirectory: environment.T3CODE_PROCESS_SOCKET_DIR,
     executable: yield* HostProcess.ExecutablePath,
     // A single executable cannot run `-e`, so it hosts the helper as a hidden subcommand of bin.ts.
     args: (yield* HostProcess.IsExecutable) ? ["__process-launcher"] : undefined,
     env: {
-      ...(yield* HostProcess.Environment),
+      ...environment,
       ELECTRON_RUN_AS_NODE: "1",
       NODE_OPTIONS: undefined,
       // `node --watch` children would report their imports over the helper's IPC channel.

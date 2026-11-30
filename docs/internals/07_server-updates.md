@@ -11,6 +11,11 @@ Remote updates replace only the server child, not the launcher, so every existin
 lags behind after a launcher-protocol bump. Keep new server runtimes compatible with the previous
 launcher protocol unless impossible, and validate protocol compatibility during preflight.
 
+On Linux the systemd user service owns a private runtime directory at `%t/t3code`. The server
+reads `T3CODE_PROCESS_SOCKET_DIR` to place the process-launcher socket there. Services installed
+before this setting was added pick it up when the unit is updated and restarted. Commands keep
+their normal temporary directory.
+
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
 restarts never depend on npm cache eviction or a moving tag.
 

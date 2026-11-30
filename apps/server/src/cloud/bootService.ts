@@ -115,6 +115,9 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
     "[Service]",
     "Type=simple",
     "WorkingDirectory=%h",
+    "RuntimeDirectory=t3code",
+    "RuntimeDirectoryMode=0700",
+    "Environment=T3CODE_PROCESS_SOCKET_DIR=%t/t3code",
     `Environment=T3CODE_HOME=${quoteSystemdValue(plan.baseDir)}`,
     ...(plan.installBinDir === undefined
       ? []

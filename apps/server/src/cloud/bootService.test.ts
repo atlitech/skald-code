@@ -104,7 +104,7 @@ it("reads the served T3 home and log back out of a rendered unit, plist, or task
   expect(BootService.bootServiceBaseDirOf("[Service]\nExecStart=/x\n")).toBeUndefined();
 });
 
-it("protects the server unit from agents under CPU and memory pressure", () => {
+it("configures the server runtime directory and resource protections", () => {
   const unit = BootService.renderBootServiceUnit({
     program: ["/home/theo/.t3/runtime/versions/1.2.3/t3", "__service-launcher"],
     baseDir: "/home/theo/.t3",
@@ -113,6 +113,9 @@ it("protects the server unit from agents under CPU and memory pressure", () => {
   });
   const service = unit.slice(unit.indexOf("[Service]"), unit.indexOf("[Install]"));
   for (const line of [
+    "RuntimeDirectory=t3code",
+    "RuntimeDirectoryMode=0700",
+    "Environment=T3CODE_PROCESS_SOCKET_DIR=%t/t3code",
     "CPUWeight=1000",
     "IOWeight=1000",
     "MemoryLow=1536M",

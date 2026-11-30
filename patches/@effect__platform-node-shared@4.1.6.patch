@@ -1,5 +1,5 @@
 diff --git a/dist/NodeChildProcessSpawner.d.ts b/dist/NodeChildProcessSpawner.d.ts
-index ac7b044..0ad793f 100644
+index ac7b044..6dbd562 100644
 --- a/dist/NodeChildProcessSpawner.d.ts
 +++ b/dist/NodeChildProcessSpawner.d.ts
 @@ -35,6 +35,8 @@
@@ -31,8 +31,16 @@ index ac7b044..0ad793f 100644
  declare const ProxyProcess_base: Context.ServiceClass<ProxyProcess, "@effect/platform-node/NodeChildProcessSpawner/ProxyProcess", {
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
+@@ -180,6 +195,7 @@ export declare class ProxyProcess extends ProxyProcess_base {
+  * @since 4.1.6
+  */
+ export declare const layerProxyProcess: (options?: {
++    readonly socketDirectory?: string | undefined;
+     readonly executable?: string | undefined;
+     readonly args?: ReadonlyArray<string> | undefined;
+     readonly env?: Record<string, string | undefined> | undefined;
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 0257098..f166bc3 100644
+index 0257098..f8f1173 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
 @@ -88,20 +88,36 @@ const isProcessAlive = (command, childProcess) => {
@@ -93,11 +101,19 @@ index 0257098..f166bc3 100644
  export const layerProxyProcess = options => Layer.effectContext(Effect.gen(function* () {
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
+@@ -823,6 +840,7 @@ export const layerProxyProcess = options => Layer.effectContext(Effect.gen(funct
+     }));
+   }
+   const proxy = yield* Effect.acquireRelease(Effect.sync(() => ProxyProcesses.make({
++    socketDirectory: options?.socketDirectory,
+     executable: options?.executable,
+     args: options?.args,
+     env: options?.env,
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index edd291c..5b14884 100644
+index edd291c..64be516 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -164,6 +164,7 @@ class Proxy {
+@@ -164,13 +164,14 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
@@ -105,6 +121,15 @@ index edd291c..5b14884 100644
    constructor(options) {
      this.options = options;
      try {
+-      this.directory = Fs.mkdtempSync(Path.join(Os.tmpdir(), "effect-proxy-"));
++      this.directory = Fs.mkdtempSync(Path.join(options.socketDirectory ?? Os.tmpdir(), "effect-proxy-"));
+       const socketPath = Path.join(this.directory, "socket");
+       if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
+-        throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`);
++        throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; select a shorter socket directory`);
+       }
+       this.server = Net.createServer(socket => this.accept(socket));
+       this.server.on("error", error => this.end(error));
 @@ -295,21 +296,31 @@ class Proxy {
    }
    startTimer(key) {
