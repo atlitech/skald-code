@@ -384,14 +384,19 @@ describe("Antigravity permissions and questions", () => {
         allowCustomAnswer,
       })),
     ).toEqual([
-      { id: "q1", header: "Question 1", question: singleChoiceField.title },
+      {
+        id: "q1",
+        header: "Question 1",
+        question: singleChoiceField.title,
+        allowCustomAnswer: true,
+      },
       {
         id: "q2",
         header: "Question 2",
         question: multiChoiceField.title,
         allowCustomAnswer: true,
       },
-      { id: "q10", header: "Question 3", question: "Ship it?" },
+      { id: "q10", header: "Question 3", question: "Ship it?", allowCustomAnswer: true },
     ]);
     expect(form?.respond({ q1: "2", q2: ["1", "3"], q10: "1" })).toEqual({
       action: "accept",
