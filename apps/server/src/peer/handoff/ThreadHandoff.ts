@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -933,34 +934,36 @@ const make = Effect.gen(function* () {
     forkParked(
       Effect.gen(function* () {
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
-        const shells = yield* projections.getShellSnapshot().pipe(
-          Effect.map((snapshot) => snapshot.threads),
-          Effect.orElseSucceed(() => []),
-        );
+        const snapshot = yield* projections.getShellSnapshot();
         yield* Effect.forEach(
-          shells.filter(
+          snapshot.threads.filter(
             (shell) => shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
           ),
           (shell) => settle(shell.id),
           { discard: true },
         );
-        yield* threads.streamStoredEvents.pipe(
-          Stream.filter(
-            (stored) =>
-              stored.event.type === "run.updated" &&
-              ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
-                stored.event.payload.status,
-              ),
-          ),
-          Stream.map((stored) => stored.event.threadId),
-          Stream.merge(
-            Stream.tick("30 seconds").pipe(
-              Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+        yield* threads
+          .streamStoredEventsFrom({
+            afterSequence: snapshot.snapshotSequence,
+            eventType: "run.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
+                  stored.event.payload.status,
+                ),
             ),
-          ),
-          Stream.runForEach(settle),
-        );
-      }).pipe(Effect.ignoreCause({ log: true })),
+            Stream.map((stored) => stored.event.threadId),
+            Stream.merge(
+              Stream.tick("30 seconds").pipe(
+                Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+              ),
+            ),
+            Stream.runForEach(settle),
+          );
+      }).pipe(Effect.tapError(Effect.logWarning), Effect.retry(Schedule.spaced("5 seconds"))),
     );
 
   return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
