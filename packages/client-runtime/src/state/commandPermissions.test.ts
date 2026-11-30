@@ -88,6 +88,7 @@ describe("command permissions", () => {
           runtime,
           () => Atom.make(null),
           () => Atom.make("live" as const),
+          () => Atom.make({}),
         );
         expect(registry.get(setParent.permissionAtom(env))).toBe(false);
         const error = yield* Effect.flip(
