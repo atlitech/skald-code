@@ -39,7 +39,7 @@ export function buildThreadSnoozeMenuActions(
       title: preset.label,
       subtitle: preset.whenLabel,
     })),
-    { id: "snooze:custom", title: resolve(msg("Custom…", { $context: "custom snooze time" })) },
+    { id: "snooze:custom", title: resolve(msg({ context: "custom snooze time" })`Custom…`) },
   ];
 }
 
@@ -79,12 +79,12 @@ export function buildThreadActionMenu(
           state.pinned
             ? {
                 id: "unpin",
-                title: resolve(msg("Unpin", { $context: "verb, thread action" })),
+                title: resolve(msg({ context: "verb, thread action" })`Unpin`),
                 image: "pin.slash",
               }
             : {
                 id: "pin",
-                title: resolve(msg("Pin", { $context: "verb, thread action" })),
+                title: resolve(msg({ context: "verb, thread action" })`Pin`),
                 image: "pin",
               },
         ]
@@ -104,7 +104,7 @@ export function buildThreadActionMenu(
               },
               {
                 id: "auto-settle:disabled",
-                title: resolve(msg("Never", { $context: "never auto-settle this thread" })),
+                title: resolve(msg({ context: "never auto-settle this thread" })`Never`),
                 state: state.autoSettleEnabled ? "off" : "on",
               },
             ],
@@ -115,7 +115,7 @@ export function buildThreadActionMenu(
     { id: "mark-unread", title: resolve(msg("Mark unread")), image: "envelope.badge" },
     {
       id: "rename",
-      title: resolve(msg("Rename", { $context: "verb, thread action" })),
+      title: resolve(msg({ context: "verb, thread action" })`Rename`),
       image: "square.and.pencil",
     },
     ...buildThreadTitleRegenerationMenuItems(
@@ -138,7 +138,7 @@ export function buildThreadActionMenu(
   ];
   const archive: MenuAction = {
     id: "archive",
-    title: resolve(msg("Archive", { $context: "verb, thread action" })),
+    title: resolve(msg({ context: "verb, thread action" })`Archive`),
     image: "archivebox",
     attributes: { disabled: !state.canArchive },
   };
@@ -149,12 +149,12 @@ export function buildThreadActionMenu(
       : state.settled
         ? {
             id: "unsettle",
-            title: resolve(msg("Un-settle", { $context: "verb, thread action" })),
+            title: resolve(msg({ context: "verb, thread action" })`Un-settle`),
             image: "arrow.uturn.backward",
           }
         : {
             id: "settle",
-            title: resolve(msg("Settle", { $context: "verb, thread action" })),
+            title: resolve(msg({ context: "verb, thread action" })`Settle`),
             image: "checkmark",
           };
   const actions = layoutThreadListV2RowMenuActions(
@@ -181,7 +181,7 @@ export function buildThreadActionMenu(
           ? [
               {
                 id: "snooze",
-                title: resolve(msg("Snooze", { $context: "verb, thread action" })),
+                title: resolve(msg({ context: "verb, thread action" })`Snooze`),
                 image: "clock",
                 subactions: buildThreadSnoozeMenuActions(state.snoozePresets, resolve),
               },
@@ -216,7 +216,7 @@ export function buildThreadActionMenu(
         ...(lifecycle.id === "archive" ? [] : [archive]),
         {
           id: "delete",
-          title: resolve(msg("Delete", { $context: "verb, thread action" })),
+          title: resolve(msg({ context: "verb, thread action" })`Delete`),
           image: "trash",
           attributes: { destructive: true },
         },

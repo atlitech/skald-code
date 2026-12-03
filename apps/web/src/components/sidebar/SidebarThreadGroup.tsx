@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -163,14 +163,24 @@ function ExpandedThreadGroup(props: SidebarThreadGroupProps) {
       ) ?? []),
     );
   }
-  const threadCountLabel = gt("{count, plural, one {# thread} other {# threads}}", {
-    count: descendants.length,
-  });
+  const threadCountLabel = gt`${plural(
+    { count: descendants.length },
+    {
+      one: part`${{ count: descendants.length }} thread`,
+      other: part`${{ count: descendants.length }} threads`,
+    },
+  )}`;
   const summary = [
     threadCountLabel,
-    working > 0 && gt("{count} working", { count: working }),
+    working > 0 && gt`${{ count: working }} working`,
     attention > 0 &&
-      gt("{count, plural, one {# needs you} other {# need you}}", { count: attention }),
+      gt`${plural(
+        { count: attention },
+        {
+          one: part`${{ count: attention }} needs you`,
+          other: part`${{ count: attention }} need you`,
+        },
+      )}`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -232,10 +242,10 @@ function ExpandedThreadGroup(props: SidebarThreadGroupProps) {
                     }
                   >
                     {section === "working"
-                      ? gt("Working", { $context: "sidebar section" })
+                      ? gt({ context: "sidebar section" })`Working`
                       : section === "snoozed"
-                        ? gt("Snoozed", { $context: "sidebar section" })
-                        : gt("Settled", { $context: "sidebar section" })}
+                        ? gt({ context: "sidebar section" })`Snoozed`
+                        : gt({ context: "sidebar section" })`Settled`}
                   </CollapsibleSectionHeader>
                   <ul className="flex flex-col gap-px">
                     {visible.map((thread) => renderChild(thread, shelfKey))}

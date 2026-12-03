@@ -37,7 +37,7 @@ export function openThreadParentDialog(threadRef: ScopedThreadRef) {
 
 export function useMoveThreadToTopLevel() {
   const gt = useGT();
-  const move = useOrchestrationCommand(threadEnvironment.setParent, gt("Failed to move thread"));
+  const move = useOrchestrationCommand(threadEnvironment.setParent, gt`Failed to move thread`);
   return (threadRef: ScopedThreadRef) =>
     move({
       environmentId: threadRef.environmentId,
@@ -95,7 +95,7 @@ function ThreadParentDialog({ threadRef }: { threadRef: ScopedThreadRef }) {
       close();
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      setMoveError(errorDisplayMessage(error, m) ?? gt("Failed to move thread. Try again."));
+      setMoveError(errorDisplayMessage(error, m) ?? gt`Failed to move thread. Try again.`);
     }
   };
   return (
@@ -112,16 +112,16 @@ function ThreadParentDialog({ threadRef }: { threadRef: ScopedThreadRef }) {
           </DialogTitle>
           <DialogDescription>
             {thread
-              ? gt("Choose a parent for “{title}” in this project.", { title: thread.title })
-              : gt("Choose a parent for this thread in this project.")}
+              ? gt`Choose a parent for “${{ title: thread.title }}” in this project.`
+              : gt`Choose a parent for this thread in this project.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="flex flex-col gap-3">
             <Input
               autoFocus
-              placeholder={gt("Find a thread…")}
-              aria-label={gt("Find a parent thread")}
+              placeholder={gt`Find a thread…`}
+              aria-label={gt`Find a parent thread`}
               disabled={moving}
               maxLength={200}
               value={query}

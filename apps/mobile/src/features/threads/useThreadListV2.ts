@@ -9,7 +9,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-grouping";
 import { nestThreadListItems } from "./nestedThreadList";
 
-import { keepMarked } from "../../i18n/messages";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -94,6 +93,8 @@ export function useThreadListV2(input: {
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
+  // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
+  const messages = useMessages();
   const { threads, workingShelfEnabled } = input;
   const [groupOverrides, setGroupOverrides] = useState<{
     selection: string | null;
@@ -325,7 +326,7 @@ export function useThreadListV2(input: {
         queuedThreadKeys: input.queuedThreadKeys,
         moveAvailability,
         shelfPreferencesLoading: !input.shelfPreferencesLoaded,
-        resolve: keepMarked,
+        resolve: messages,
       }),
     [
       layout,
@@ -338,6 +339,7 @@ export function useThreadListV2(input: {
       input.queuedThreadKeys,
       moveAvailability,
       input.shelfPreferencesLoaded,
+      messages,
     ],
   );
   const nestedItems = useMemo(
@@ -367,7 +369,7 @@ export function useThreadListV2(input: {
               snoozeLabelNow: `${input.now.slice(0, 16)}:00.000Z`,
               snoozeEnvironmentIds: input.snoozeEnvironmentIds,
               queuedThreadKeys: input.queuedThreadKeys,
-              resolve: keepMarked,
+              resolve: messages,
             },
             expandedGroups,
             expandedShelves,
@@ -391,6 +393,7 @@ export function useThreadListV2(input: {
       inboxReturnedAt,
       expandedGroups,
       expandedShelves,
+      messages,
     ],
   );
   const toggleGroup = (key: string) => {

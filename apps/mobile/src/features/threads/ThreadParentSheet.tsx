@@ -60,7 +60,7 @@ export function ThreadParentSheet(props: {
     else setMoveFailed(true);
   };
   return (
-    <Sheet title={gt("Move under thread")} onClose={props.onClose} dismissDisabled={pending}>
+    <Sheet title={gt`Move under thread`} onClose={props.onClose} dismissDisabled={pending}>
       <LegendList
         renderScrollComponent={NativeScrollView}
         extraData={{ pending, allowed, move }}
@@ -72,8 +72,8 @@ export function ThreadParentSheet(props: {
         ListHeaderComponent={
           <View className="gap-3 pb-3">
             <TextInput
-              accessibilityLabel={gt("Search parent threads")}
-              placeholder={gt("Search threads")}
+              accessibilityLabel={gt`Search parent threads`}
+              placeholder={gt`Search threads`}
               maxLength={200}
               editable={!pending}
               value={search}
@@ -87,7 +87,7 @@ export function ThreadParentSheet(props: {
                 className="min-h-12 justify-center px-4"
                 onPress={() => void move(null)}
               >
-                <AppText>{gt("Move to top level")}</AppText>
+                <AppText>{gt`Move to top level`}</AppText>
               </Pressable>
             ) : null}
             {moveFailed ? (
@@ -99,18 +99,16 @@ export function ThreadParentSheet(props: {
         }
         ListEmptyComponent={
           loading ? (
-            <AppText className="px-4 py-3 text-foreground-muted">{gt("Loading threads…")}</AppText>
+            <AppText className="px-4 py-3 text-foreground-muted">{gt`Loading threads…`}</AppText>
           ) : parents.error !== null ? (
             <View className="gap-3 px-4 py-3">
               <AppText className="text-danger-foreground">
                 <T>Could not load parent threads.</T>
               </AppText>
-              <Button label={gt("Try again")} onPress={parents.refresh} />
+              <Button label={gt`Try again`} onPress={parents.refresh} />
             </View>
           ) : (
-            <AppText className="px-4 py-3 text-foreground-muted">
-              {gt("No matching threads")}
-            </AppText>
+            <AppText className="px-4 py-3 text-foreground-muted">{gt`No matching threads`}</AppText>
           )
         }
         ListFooterComponent={
