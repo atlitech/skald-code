@@ -23,6 +23,8 @@ import {
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
+  discoverAntigravityWorkspacePluginMcpServers,
+  mergeAntigravityMcpServers,
   waitForAntigravityProfileMcpServers,
 } from "./AntigravityAcpSupport.ts";
 
@@ -858,6 +860,250 @@ it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
       yield* Deferred.await(secondCheck);
       yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(fiber);
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("discoverAntigravityWorkspacePluginMcpServers", (it) => {
+  const writePlugin = Effect.fn(function* (
+    root: string,
+    dotDir: string,
+    pluginDir: string,
+    manifest: string | null,
+    mcpConfig?: string,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = path.join(root, dotDir, "plugins", pluginDir);
+    yield* fs.makeDirectory(dir, { recursive: true });
+    if (manifest !== null) {
+      yield* fs.writeFileString(path.join(dir, "plugin.json"), manifest);
+    }
+    if (mcpConfig !== undefined) {
+      yield* fs.writeFileString(path.join(dir, "mcp_config.json"), mcpConfig);
+    }
+    return dir;
+  });
+
+  it.effect(
+    "discovers HTTP and stdio plugin servers by folder name across git ancestors and extraRoots",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temp = yield* fs.makeTempDirectoryScoped();
+        const repoRoot = path.join(temp, "repo");
+        const subDir = path.join(repoRoot, "packages", "sub");
+        const extraRoot = path.join(temp, "extra");
+        yield* fs.makeDirectory(path.join(repoRoot, ".git"), { recursive: true });
+        yield* fs.makeDirectory(subDir, { recursive: true });
+        yield* fs.makeDirectory(extraRoot, { recursive: true });
+
+        yield* writePlugin(
+          repoRoot,
+          ".agents",
+          "skald",
+          JSON.stringify({ name: "different-display-name" }),
+          JSON.stringify({
+            mcpServers: {
+              skald: {
+                serverUrl: "https://mcp.example.test/skald",
+                type: "http",
+                headers: { "X-Env": "staging" },
+              },
+              legacySse: {
+                url: "https://mcp.example.test/sse",
+                type: "sse",
+              },
+            },
+          }),
+        );
+        const stdioPluginDir = yield* writePlugin(
+          subDir,
+          ".agent",
+          "local",
+          JSON.stringify({ name: "local" }),
+          JSON.stringify({
+            mcpServers: {
+              cli: {
+                command: "./bin/server.js",
+                args: ["--flag"],
+                env: { MODE: "test" },
+              },
+            },
+          }),
+        );
+        yield* writePlugin(
+          repoRoot,
+          "_agents",
+          "under",
+          JSON.stringify({}),
+          JSON.stringify({
+            mcpServers: {
+              srv: { url: "https://mcp.example.test/under" },
+            },
+          }),
+        );
+        yield* writePlugin(
+          extraRoot,
+          "_agent",
+          "companion",
+          JSON.stringify({}),
+          JSON.stringify({
+            mcpServers: {
+              api: { url: "https://mcp.example.test/extra" },
+            },
+          }),
+        );
+        // .gemini/plugins is not a workspace plugin root in agy.
+        yield* writePlugin(
+          repoRoot,
+          ".gemini",
+          "ignored",
+          JSON.stringify({}),
+          JSON.stringify({
+            mcpServers: {
+              srv: { url: "https://mcp.example.test/ignored" },
+            },
+          }),
+        );
+
+        const servers = yield* discoverAntigravityWorkspacePluginMcpServers({
+          cwd: subDir,
+          extraRoots: [extraRoot],
+        });
+
+        expect(servers).toEqual([
+          {
+            name: "local_cli",
+            command: path.resolve(stdioPluginDir, "./bin/server.js"),
+            args: ["--flag"],
+            env: [{ name: "MODE", value: "test" }],
+          },
+          {
+            type: "http",
+            name: "skald_skald",
+            url: "https://mcp.example.test/skald",
+            headers: [{ name: "X-Env", value: "staging" }],
+          },
+          {
+            type: "http",
+            name: "under_srv",
+            url: "https://mcp.example.test/under",
+            headers: [],
+          },
+          {
+            type: "http",
+            name: "companion_api",
+            url: "https://mcp.example.test/extra",
+            headers: [],
+          },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "respects plugin.json disabled, profile config.json enablement overrides, and skips invalid files",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temp = yield* fs.makeTempDirectoryScoped();
+        const workspace = path.join(temp, "workspace");
+        const profile = path.join(temp, "profile");
+        yield* fs.makeDirectory(workspace, { recursive: true });
+        yield* fs.makeDirectory(path.join(profile, "config"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(profile, "config", "config.json"),
+          JSON.stringify({
+            plugins: {
+              "disabled-by-pref": { enabled: false },
+              "enabled-by-pref": { enabled: true },
+            },
+          }),
+        );
+
+        yield* writePlugin(
+          workspace,
+          ".agents",
+          "disabled-by-manifest",
+          JSON.stringify({ disabled: true }),
+          JSON.stringify({ mcpServers: { s: { url: "https://mcp.example.test/1" } } }),
+        );
+        yield* writePlugin(
+          workspace,
+          ".agents",
+          "disabled-by-pref",
+          JSON.stringify({}),
+          JSON.stringify({ mcpServers: { s: { url: "https://mcp.example.test/2" } } }),
+        );
+        yield* writePlugin(
+          workspace,
+          ".agents",
+          "enabled-by-pref",
+          JSON.stringify({ disabled: true }),
+          JSON.stringify({
+            mcpServers: {
+              active: { url: "https://mcp.example.test/3" },
+              off: { url: "https://mcp.example.test/off", disabled: true },
+              bad: { url: "not-a-url" },
+            },
+          }),
+        );
+        yield* writePlugin(
+          workspace,
+          ".agents",
+          "no-manifest",
+          null,
+          JSON.stringify({ mcpServers: { s: { url: "https://mcp.example.test/4" } } }),
+        );
+        yield* writePlugin(
+          workspace,
+          ".agents",
+          "broken-manifest",
+          "{not json",
+          JSON.stringify({ mcpServers: { s: { url: "https://mcp.example.test/5" } } }),
+        );
+
+        const servers = yield* discoverAntigravityWorkspacePluginMcpServers({
+          cwd: workspace,
+          profileDirectory: profile,
+        });
+
+        expect(servers).toEqual([
+          {
+            type: "http",
+            name: "enabled-by-pref_active",
+            url: "https://mcp.example.test/3",
+            headers: [],
+          },
+        ]);
+      }),
+  );
+
+  it.effect("prefers explicit servers over duplicate plugin server names when merging", () =>
+    Effect.sync(() => {
+      const explicit: ReadonlyArray<EffectAcpSchema.McpServer> = [
+        {
+          type: "http",
+          name: "skald_skald",
+          url: "https://explicit.example.test/mcp",
+          headers: [],
+        },
+      ];
+      const plugins: ReadonlyArray<EffectAcpSchema.McpServer> = [
+        { type: "http", name: "skald_skald", url: "https://plugin.example.test/mcp", headers: [] },
+        { type: "http", name: "other_srv", url: "https://other.example.test/mcp", headers: [] },
+      ];
+      expect(mergeAntigravityMcpServers(explicit, plugins)).toEqual([
+        {
+          type: "http",
+          name: "skald_skald",
+          url: "https://explicit.example.test/mcp",
+          headers: [],
+        },
+        { type: "http", name: "other_srv", url: "https://other.example.test/mcp", headers: [] },
+      ]);
     }),
   );
 });
