@@ -423,6 +423,114 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
   );
 });
 
+describe("AntigravityAdapterV2 workspace plugin MCP preloading", () => {
+  it.effect(
+    "injects workspace plugin MCP servers into session startup and resume without overriding explicit ones",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspace = yield* fileSystem.makeTempDirectoryScoped();
+        const pluginDir = path.join(workspace, ".agents", "plugins", "skald");
+        yield* fileSystem.makeDirectory(pluginDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(pluginDir, "plugin.json"),
+          JSON.stringify({ name: "skald" }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(pluginDir, "mcp_config.json"),
+          JSON.stringify({
+            mcpServers: {
+              skald: { type: "http", url: "https://plugin.example.test/skald" },
+              extra: { type: "http", url: "https://plugin.example.test/extra" },
+            },
+          }),
+        );
+
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let receivedInput: AntigravityAdapterV2RuntimeInput | undefined;
+        let resumedOptions: AcpSessionRuntime.AcpSessionActivationOptions | undefined;
+        let loadedOptions: AcpSessionRuntime.AcpSessionActivationOptions | undefined;
+        const inner = {
+          loadSession: (
+            _sessionId: string,
+            activation?: AcpSessionRuntime.AcpSessionActivationOptions,
+          ) =>
+            Effect.sync(() => {
+              loadedOptions = activation;
+            }).pipe(Effect.as({} as AcpSessionRuntime.AcpSessionRuntimeStartResult)),
+          resumeSession: (
+            _sessionId: string,
+            activation?: AcpSessionRuntime.AcpSessionActivationOptions,
+          ) =>
+            Effect.sync(() => {
+              resumedOptions = activation;
+            }).pipe(Effect.as({} as AcpSessionRuntime.AcpSessionRuntimeStartResult)),
+          forkSession: () => Effect.succeed({} as AcpSessionRuntime.AcpSessionRuntimeStartResult),
+        } as unknown as RuntimeService;
+
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-plugin-mcp-test"),
+          random: undefined as never,
+          fileSystem,
+          path,
+          host: undefined as never,
+          selfInvocation: undefined as never,
+          makeRuntime: (input) => {
+            receivedInput = input;
+            return Effect.succeed(inner);
+          },
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+
+        const explicitSkald = {
+          type: "http" as const,
+          name: "skald_skald",
+          url: "https://explicit.example.test/skald",
+          headers: [],
+        };
+        const t3Server = {
+          name: "t3-code",
+          command: "/usr/bin/node",
+          args: [],
+          env: [],
+        };
+        const runtime = yield* flavor.makeRuntime({
+          cwd: workspace,
+          mcpServers: [t3Server, explicitSkald],
+          httpMcpServers: [explicitSkald],
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+
+        assert.deepEqual(
+          receivedInput?.mcpServers?.map((server) => server.name),
+          ["t3-code", "skald_skald", "skald_extra"],
+        );
+        assert.deepEqual(receivedInput?.httpMcpServers, [
+          explicitSkald,
+          {
+            type: "http",
+            name: "skald_extra",
+            url: "https://plugin.example.test/extra",
+            headers: [],
+          },
+        ]);
+
+        yield* runtime.resumeSession("session-1", { mcpServers: [t3Server] });
+        yield* runtime.loadSession("session-1", { httpMcpServers: [explicitSkald] });
+
+        assert.deepEqual(
+          resumedOptions?.mcpServers?.map((server) => server.name),
+          ["t3-code", "skald_skald", "skald_extra"],
+        );
+        assert.deepEqual(
+          loadedOptions?.httpMcpServers?.map((server) => server.name),
+          ["skald_skald", "skald_extra"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
 describe("AntigravityAdapterV2 session open", () => {
   it.effect.each([
     {

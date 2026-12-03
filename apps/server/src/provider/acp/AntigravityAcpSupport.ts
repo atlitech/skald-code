@@ -609,3 +609,258 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
     );
   },
 );
+
+const MAX_PLUGIN_CONFIG_BYTES = 1_000_000;
+const WORKSPACE_PLUGIN_ROOTS = [".agents", ".agent", "_agents", "_agent"] as const;
+const PLUGIN_MANIFEST_PATHS = [
+  [".antigravity-plugin", "plugin.json"],
+  [".gemini-plugin", "plugin.json"],
+  ["plugin.json"],
+] as const;
+
+const decodePluginPreferences = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      plugins: Schema.optional(
+        Schema.Record(Schema.String, Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
+      ),
+    }),
+  ),
+);
+
+const decodePluginManifest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      disabled: Schema.optional(Schema.Boolean),
+    }),
+  ),
+);
+
+const decodePluginMcpConfigFile = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      mcpServers: Schema.Record(Schema.String, Schema.Unknown),
+    }),
+  ),
+);
+
+const decodePluginMcpServerEntry = Schema.decodeUnknownOption(
+  Schema.Struct({
+    disabled: Schema.optional(Schema.Boolean),
+    type: Schema.optional(Schema.String),
+    url: Schema.optional(Schema.String),
+    serverUrl: Schema.optional(Schema.String),
+    headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    command: Schema.optional(Schema.String),
+    args: Schema.optional(Schema.Array(Schema.String)),
+    env: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  }),
+);
+
+function parsePluginMcpServer(input: {
+  readonly path: Path.Path;
+  readonly pluginDirPath: string;
+  readonly name: string;
+  readonly raw: unknown;
+}): EffectAcpSchema.McpServer | undefined {
+  const entry = decodePluginMcpServerEntry(input.raw);
+  if (Option.isNone(entry) || entry.value.disabled === true) return undefined;
+  const server = entry.value;
+  const transportType = server.type?.trim().toLowerCase();
+  const rawUrl = (server.url ?? server.serverUrl)?.trim();
+  if (
+    rawUrl &&
+    (transportType === undefined ||
+      transportType === "http" ||
+      transportType === "streamable-http" ||
+      transportType === "streamable_http")
+  ) {
+    const parsedUrl = URL.parse(rawUrl);
+    if (parsedUrl === null || (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:")) {
+      return undefined;
+    }
+    return {
+      type: "http",
+      name: input.name,
+      url: rawUrl,
+      headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value })),
+    };
+  }
+  const rawCommand = server.command?.trim();
+  if (rawCommand && (transportType === undefined || transportType === "stdio")) {
+    const command =
+      (rawCommand.includes("/") || rawCommand.includes("\\")) && !input.path.isAbsolute(rawCommand)
+        ? input.path.resolve(input.pluginDirPath, rawCommand)
+        : rawCommand;
+    return {
+      name: input.name,
+      command,
+      args: [...(server.args ?? [])],
+      env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value })),
+    };
+  }
+  return undefined;
+}
+
+const readBoundedFileString = (fs: FileSystem.FileSystem, filePath: string) =>
+  fs.stat(filePath).pipe(
+    Effect.flatMap((info) =>
+      info.type === "File" && info.size <= BigInt(MAX_PLUGIN_CONFIG_BYTES)
+        ? fs.readFileString(filePath)
+        : Effect.undefined,
+    ),
+    Effect.orElseSucceed(() => undefined),
+  );
+
+const resolveWorkspaceSearchDirectories = Effect.fn("resolveAntigravityWorkspaceSearchDirectories")(
+  function* (cwd: string, extraRoots?: ReadonlyArray<string>) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const result: Array<string> = [];
+    const seen = new Set<string>();
+    const add = (directory: string) => {
+      if (seen.has(directory)) return;
+      seen.add(directory);
+      result.push(directory);
+    };
+
+    for (const root of [cwd, ...(extraRoots ?? [])]) {
+      if (!root.trim()) continue;
+      const start = path.resolve(root);
+      const chain: Array<string> = [];
+      let current = start;
+      let foundGitRoot = false;
+      while (true) {
+        chain.push(current);
+        const hasGit = yield* fs
+          .exists(path.join(current, ".git"))
+          .pipe(Effect.orElseSucceed(() => false));
+        if (hasGit) {
+          foundGitRoot = true;
+          break;
+        }
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+      for (const directory of foundGitRoot ? chain : [start]) {
+        add(directory);
+      }
+    }
+    return result;
+  },
+);
+
+/**
+ * agy does not scan workspace plugins until the first `session/prompt` arrives, leaving Turn 1
+ * without their tools. Passing them in `session/new` under `<pluginDir>_<server>` lets agy
+ * synchronously preload them and deduplicate against its later plugin reload.
+ */
+export const discoverAntigravityWorkspacePluginMcpServers = Effect.fn(
+  "discoverAntigravityWorkspacePluginMcpServers",
+)(function* (input: {
+  readonly cwd: string;
+  readonly extraRoots?: ReadonlyArray<string>;
+  readonly profileDirectory?: string;
+}): Effect.fn.Return<
+  ReadonlyArray<EffectAcpSchema.McpServer>,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const preferences = new Map<string, boolean>();
+  if (input.profileDirectory !== undefined) {
+    const rawConfig = yield* readBoundedFileString(
+      fs,
+      path.join(input.profileDirectory, "config", "config.json"),
+    );
+    const parsed = rawConfig === undefined ? Option.none() : decodePluginPreferences(rawConfig);
+    if (Option.isSome(parsed)) {
+      for (const [name, plugin] of Object.entries(parsed.value.plugins ?? {})) {
+        if (typeof plugin.enabled === "boolean") preferences.set(name, plugin.enabled);
+      }
+    }
+  }
+
+  const searchDirectories = yield* resolveWorkspaceSearchDirectories(input.cwd, input.extraRoots);
+  const discovered: Array<EffectAcpSchema.McpServer> = [];
+  const seenNames = new Set<string>();
+
+  for (const directory of searchDirectories) {
+    for (const rootName of WORKSPACE_PLUGIN_ROOTS) {
+      const pluginsDirectory = path.join(directory, rootName, "plugins");
+      const entries = yield* fs
+        .readDirectory(pluginsDirectory)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (entries === undefined || entries.length === 0) continue;
+
+      for (const pluginDirName of entries.toSorted()) {
+        if (!pluginDirName.trim()) continue;
+        const pluginDirPath = path.join(pluginsDirectory, pluginDirName);
+        const dirInfo = yield* fs.stat(pluginDirPath).pipe(Effect.orElseSucceed(() => undefined));
+        if (dirInfo?.type !== "Directory") continue;
+
+        let manifestDisabled: boolean | undefined;
+        let foundManifest = false;
+        for (const segments of PLUGIN_MANIFEST_PATHS) {
+          const manifestPath = path.join(pluginDirPath, ...segments);
+          const manifestInfo = yield* fs
+            .stat(manifestPath)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (manifestInfo?.type !== "File") continue;
+          const rawManifest = yield* readBoundedFileString(fs, manifestPath);
+          const parsedManifest =
+            rawManifest === undefined
+              ? Option.none()
+              : decodePluginManifest(rawManifest.replace(/^\uFEFF/, ""));
+          if (Option.isSome(parsedManifest)) {
+            foundManifest = true;
+            manifestDisabled = parsedManifest.value.disabled === true;
+          }
+          // agy reads only the first manifest present and skips the plugin if it does not parse.
+          break;
+        }
+        if (!foundManifest) continue;
+
+        const enabled = preferences.get(pluginDirName) ?? !manifestDisabled;
+        if (!enabled) continue;
+
+        const rawMcpConfig = yield* readBoundedFileString(
+          fs,
+          path.join(pluginDirPath, "mcp_config.json"),
+        );
+        if (rawMcpConfig === undefined) continue;
+        const parsedMcpConfig = decodePluginMcpConfigFile(rawMcpConfig.replace(/^\uFEFF/, ""));
+        if (Option.isNone(parsedMcpConfig)) continue;
+
+        for (const [serverName, rawServer] of Object.entries(parsedMcpConfig.value.mcpServers)) {
+          if (!serverName.trim()) continue;
+          const fullName = `${pluginDirName}_${serverName}`;
+          if (fullName === "t3-code" || seenNames.has(fullName)) continue;
+          const parsedServer = parsePluginMcpServer({
+            path,
+            pluginDirPath,
+            name: fullName,
+            raw: rawServer,
+          });
+          if (parsedServer === undefined) continue;
+          seenNames.add(fullName);
+          discovered.push(parsedServer);
+        }
+      }
+    }
+  }
+
+  return discovered;
+});
+
+export function mergeAntigravityMcpServers(
+  base: ReadonlyArray<EffectAcpSchema.McpServer>,
+  extra: ReadonlyArray<EffectAcpSchema.McpServer>,
+): ReadonlyArray<EffectAcpSchema.McpServer> {
+  if (extra.length === 0) return base;
+  const existing = new Set(base.map((server) => server.name));
+  const additions = extra.filter((server) => !existing.has(server.name));
+  return additions.length === 0 ? base : [...base, ...additions];
+}

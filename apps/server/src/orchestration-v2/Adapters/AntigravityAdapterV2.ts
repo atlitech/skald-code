@@ -29,6 +29,8 @@ import {
   antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
+  discoverAntigravityWorkspacePluginMcpServers,
+  mergeAntigravityMcpServers,
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
@@ -167,11 +169,69 @@ export function makeAntigravityAcpAdapterFlavor(
       const spawnedAt = yield* Clock.currentTimeMillis;
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const discoverWorkspacePluginMcp = () =>
+        discoverAntigravityWorkspacePluginMcpServers({
+          cwd: input.cwd,
+          ...(input.extraRoots === undefined ? {} : { extraRoots: input.extraRoots }),
+          ...(profileDirectory === undefined ? {} : { profileDirectory }),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+          Effect.provideService(Path.Path, options.path),
+        );
+      const mergeActivationMcp = Effect.fnUntraced(function* (
+        activationOptions: AcpSessionRuntime.AcpSessionActivationOptions | undefined,
+      ): Effect.fn.Return<AcpSessionRuntime.AcpSessionActivationOptions | undefined> {
+        if (activationOptions === undefined) return undefined;
+        const pluginServers = yield* discoverWorkspacePluginMcp();
+        if (pluginServers.length === 0) return activationOptions;
+        return {
+          ...activationOptions,
+          ...(activationOptions.mcpServers === undefined
+            ? {}
+            : {
+                mcpServers: mergeAntigravityMcpServers(activationOptions.mcpServers, pluginServers),
+              }),
+          ...(activationOptions.acpMcpServers === undefined
+            ? {}
+            : {
+                acpMcpServers: mergeAntigravityMcpServers(
+                  activationOptions.acpMcpServers,
+                  pluginServers,
+                ),
+              }),
+          ...(activationOptions.httpMcpServers === undefined
+            ? {}
+            : {
+                httpMcpServers: mergeAntigravityMcpServers(
+                  activationOptions.httpMcpServers,
+                  pluginServers,
+                ),
+              }),
+        };
+      });
+      const workspacePluginMcpServers = yield* discoverWorkspacePluginMcp();
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
+            mcpServers: mergeAntigravityMcpServers(input.mcpServers, workspacePluginMcpServers),
+            ...(input.acpMcpServers === undefined
+              ? {}
+              : {
+                  acpMcpServers: mergeAntigravityMcpServers(
+                    input.acpMcpServers,
+                    workspacePluginMcpServers,
+                  ),
+                }),
+            ...(input.httpMcpServers === undefined
+              ? {}
+              : {
+                  httpMcpServers: mergeAntigravityMcpServers(
+                    input.httpMcpServers,
+                    workspacePluginMcpServers,
+                  ),
+                }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
           }),
@@ -257,6 +317,18 @@ export function makeAntigravityAcpAdapterFlavor(
                     started.sessionId === input.resumeSessionId,
                 }) ?? Effect.void,
             ),
+          ),
+        loadSession: (sessionId, activationOptions) =>
+          mergeActivationMcp(activationOptions).pipe(
+            Effect.flatMap((merged) => runtime.loadSession(sessionId, merged)),
+          ),
+        resumeSession: (sessionId, activationOptions) =>
+          mergeActivationMcp(activationOptions).pipe(
+            Effect.flatMap((merged) => runtime.resumeSession(sessionId, merged)),
+          ),
+        forkSession: (sessionId, activationOptions, meta) =>
+          mergeActivationMcp(activationOptions).pipe(
+            Effect.flatMap((merged) => runtime.forkSession(sessionId, merged, meta)),
           ),
       } satisfies typeof runtime;
     },
