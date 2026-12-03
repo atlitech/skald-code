@@ -98,7 +98,7 @@ export function useThreadActionMenu(input: {
       },
     });
     if (result._tag !== "Success")
-      Dialog.alert(gt("Could not move thread"), gt("Try moving this thread again."));
+      Dialog.alert(gt`Could not move thread`, gt`Try moving this thread again.`);
   }, [thread, groupingSupported, canGroup, setParent, gt]);
   const identity = thread ? `${thread.environmentId}:${thread.id}` : null;
   const [boundIdentity, setBoundIdentity] = useState(identity);
@@ -191,7 +191,7 @@ export function useThreadActionMenu(input: {
             m,
           );
           void copyThreadReference(target).then((didCopy) => {
-            if (!didCopy) Dialog.alert(target.failureTitle, gt("Try copying this thread again."));
+            if (!didCopy) Dialog.alert(target.failureTitle, gt`Try copying this thread again.`);
           });
           return;
         }
@@ -214,8 +214,8 @@ export function useThreadActionMenu(input: {
         actions.snoozeThread(thread, selection.preset.snoozedUntil);
       else if (selection._tag === "expired")
         Dialog.alert(
-          gt("Could not snooze thread"),
-          gt("That snooze time has passed. Choose another time."),
+          gt`Could not snooze thread`,
+          gt`That snooze time has passed. Choose another time.`,
         );
     },
     [

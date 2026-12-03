@@ -70,8 +70,6 @@ it("records the visit of the next thread at once after switching threads", async
   const { registry } = fixture;
   setShell(registry, threadA, "2026-01-02T00:00:00.000Z");
   setShell(registry, threadB, "2026-01-03T00:00:00.000Z");
-  // A palette pick already sent B's open with its query, so B's visit is a plain watermark advance.
-  claimThreadOpen(threadB.environmentId, threadB.threadId, NOW);
 
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
@@ -80,6 +78,8 @@ it("records the visit of the next thread at once after switching threads", async
   );
   expect(visitedThreadIds()).toEqual(["a"]);
 
+  // A palette pick already sent B's open with its query, so B's visit is a plain watermark advance.
+  claimThreadOpen(threadB.environmentId, threadB.threadId, NOW);
   await screen.rerender(
     <RegistryContext.Provider value={registry}>
       <ThreadVisitWatermark threadRef={threadB} />
@@ -118,7 +118,7 @@ it("does not visit a covered thread and cancels its queued watermark", async () 
   expect(mocks.visitRun).toHaveBeenCalledTimes(2);
   expect(mocks.visitRun.mock.calls[1]?.[1]).toEqual({
     environmentId: ref.environmentId,
-    input: { threadId: ref.threadId, visitedAt: "2026-01-03T00:00:00.000Z" },
+    input: { threadId: ref.threadId, visitedAt: "2026-01-03T00:00:00.000Z", opened: true },
   });
 });
 

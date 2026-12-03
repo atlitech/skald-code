@@ -167,13 +167,13 @@ export function HomeRouteScreen() {
     <AndroidHomeFabLayout onStartNewTask={startNewTask}>
       <>
         <WorkspaceListHeader
-          accessibilityLabel={gt("{appName}, Threads", { appName: MOBILE_PRODUCT_NAME })}
+          accessibilityLabel={gt`${{ appName: MOBILE_PRODUCT_NAME }}, Threads`}
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           search={{
             value: searchQuery,
             onChangeText: setSearchQuery,
-            placeholder: gt("Search", { $context: "search field placeholder" }),
-            accessibilityLabel: gt("Search threads"),
+            placeholder: gt({ context: "search field placeholder" })`Search`,
+            accessibilityLabel: gt`Search threads`,
           }}
           filter={{
             customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
