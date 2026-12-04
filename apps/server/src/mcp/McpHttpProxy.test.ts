@@ -296,6 +296,7 @@ describe("McpHttpProxy", () => {
                       xOrg: headers.get("x-org"),
                       method: headers.get("mcp-method"),
                       name: headers.get("mcp-name"),
+                      param: headers.get("mcp-param-region"),
                     },
                   }),
                   {
@@ -303,6 +304,7 @@ describe("McpHttpProxy", () => {
                     headers: {
                       "content-type": "application/json",
                       "mcp-session-id": "upstream-sess-1",
+                      "retry-after": "30",
                     },
                   },
                 ),
@@ -389,16 +391,18 @@ describe("McpHttpProxy", () => {
                   "content-type": "application/json",
                   "mcp-method": "tools/call",
                   "mcp-name": "list_items",
+                  "mcp-param-region": "us-east",
                 },
                 body: JSON.stringify({
                   jsonrpc: "2.0",
                   id: 1,
                   method: "tools/call",
-                  params: { name: "list_items", arguments: {} },
+                  params: { name: "list_items", arguments: { region: "us-east" } },
                 }),
               });
               assert.equal(afterSignIn.status, 200);
               assert.equal(afterSignIn.headers.get("mcp-session-id"), "upstream-sess-1");
+              assert.equal(afterSignIn.headers.get("retry-after"), "30");
               assert.deepEqual(yield* Effect.promise(() => afterSignIn.json()), {
                 jsonrpc: "2.0",
                 id: 1,
@@ -407,6 +411,7 @@ describe("McpHttpProxy", () => {
                   xOrg: "atli",
                   method: "tools/call",
                   name: "list_items",
+                  param: "us-east",
                 },
               });
 
@@ -424,7 +429,13 @@ describe("McpHttpProxy", () => {
               });
               assert.equal(afterRefresh.status, 200);
               assert.deepInclude(yield* Effect.promise(() => afterRefresh.json()), {
-                result: { ok: true, xOrg: "atli", method: "server/discover", name: null },
+                result: {
+                  ok: true,
+                  xOrg: "atli",
+                  method: "server/discover",
+                  name: null,
+                  param: null,
+                },
               });
               assert.deepEqual(upstreamAuthHeaders, ["Bearer token-v1", "Bearer token-v2"]);
 
