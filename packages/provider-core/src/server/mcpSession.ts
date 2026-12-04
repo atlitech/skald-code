@@ -52,6 +52,7 @@ export interface McpProxiedHttpTarget {
   readonly headers: Readonly<Record<string, string>>;
   readonly clientId?: string | undefined;
   readonly clientSecret?: string | undefined;
+  readonly displayName?: string | undefined;
 }
 
 export interface McpProviderSessionConfig {

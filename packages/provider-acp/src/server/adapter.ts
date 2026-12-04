@@ -275,6 +275,7 @@ export interface AcpAdapterV2RuntimeInput {
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly mcpAuthorizationHeader?: string;
+  readonly proxyTargets?: McpProviderSession.McpProviderSessionConfig["proxyTargets"];
   readonly registerProxyTarget?: McpProviderSession.McpProviderSessionConfig["registerProxyTarget"];
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly resumeSessionId?: string;
@@ -1162,6 +1163,7 @@ interface AcpMcpContext {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly endpoint?: string;
   readonly authorization?: string;
+  readonly proxyTargets?: McpProviderSession.McpProviderSessionConfig["proxyTargets"];
   readonly registerProxyTarget?: McpProviderSession.McpProviderSessionConfig["registerProxyTarget"];
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
   readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
@@ -1291,6 +1293,7 @@ function acpMcpContext(
         : [],
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
+    ...(session.proxyTargets === undefined ? {} : { proxyTargets: session.proxyTargets }),
     ...(session.registerProxyTarget === undefined
       ? {}
       : { registerProxyTarget: session.registerProxyTarget }),
@@ -3626,6 +3629,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(mcpContext.authorization === undefined
               ? {}
               : { mcpAuthorizationHeader: mcpContext.authorization }),
+            ...(mcpContext.proxyTargets === undefined
+              ? {}
+              : { proxyTargets: mcpContext.proxyTargets }),
             ...(mcpContext.registerProxyTarget === undefined
               ? {}
               : { registerProxyTarget: mcpContext.registerProxyTarget }),

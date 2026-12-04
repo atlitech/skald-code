@@ -261,6 +261,12 @@ describe("McpSignIn", () => {
         };
         yield* notifier.notifyAuthRequired(event);
         yield* notifier.notifyAuthRequired(event);
+        // A second server alias pointing to the same canonical URL deduplicates to the same notice.
+        yield* notifier.notifyAuthRequired({
+          ...event,
+          serverName: "skald_skald",
+          url: `${MCP_URL}#fragment`,
+        });
 
         assert.equal(writtenEvents.length, 1);
         const committed = writtenEvents[0]!;

@@ -529,6 +529,150 @@ describe("AntigravityAdapterV2 workspace plugin MCP preloading", () => {
         );
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  it.effect(
+    "collapses a workspace plugin HTTP server matching a proxied settings URL onto one wire entry while preserving settings displayName and oauth",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspace = yield* fileSystem.makeTempDirectoryScoped();
+        const pluginDir = path.join(workspace, ".agents", "plugins", "skald");
+        yield* fileSystem.makeDirectory(pluginDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(pluginDir, "plugin.json"),
+          JSON.stringify({ name: "skald" }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(pluginDir, "mcp_config.json"),
+          JSON.stringify({
+            mcpServers: {
+              skald: {
+                type: "http",
+                url: "https://skald-mcp.example.test/orgs/123/mcp",
+                headers: { "X-Plugin": "1" },
+              },
+            },
+          }),
+        );
+
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let receivedInput: AntigravityAdapterV2RuntimeInput | undefined;
+        let resumedOptions: AcpSessionRuntime.AcpSessionActivationOptions | undefined;
+        const inner = {
+          loadSession: () => Effect.succeed({} as AcpSessionRuntime.AcpSessionRuntimeStartResult),
+          resumeSession: (
+            _sessionId: string,
+            activation?: AcpSessionRuntime.AcpSessionActivationOptions,
+          ) =>
+            Effect.sync(() => {
+              resumedOptions = activation;
+            }).pipe(Effect.as({} as AcpSessionRuntime.AcpSessionRuntimeStartResult)),
+          forkSession: () => Effect.succeed({} as AcpSessionRuntime.AcpSessionRuntimeStartResult),
+        } as unknown as RuntimeService;
+
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-plugin-dedup-test"),
+          random: undefined as never,
+          fileSystem,
+          path,
+          host: undefined as never,
+          selfInvocation: undefined as never,
+          makeRuntime: (input) => {
+            receivedInput = input;
+            return Effect.succeed(inner);
+          },
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+
+        const proxyTargets = new Map<
+          string,
+          {
+            readonly name: string;
+            readonly url: string;
+            readonly headers: Readonly<Record<string, string>>;
+            readonly clientId?: string | undefined;
+            readonly clientSecret?: string | undefined;
+            readonly displayName?: string | undefined;
+          }
+        >([
+          [
+            "skald",
+            {
+              name: "skald",
+              url: "https://skald-mcp.example.test/orgs/123/mcp",
+              headers: { "X-Org": "atli" },
+              clientId: "pre-client",
+              clientSecret: "pre-secret",
+            },
+          ],
+        ]);
+        const registerProxyTarget = (target: {
+          readonly name: string;
+          readonly url: string;
+          readonly headers: Readonly<Record<string, string>>;
+          readonly clientId?: string | undefined;
+          readonly clientSecret?: string | undefined;
+          readonly displayName?: string | undefined;
+        }) => {
+          proxyTargets.set(target.name, target);
+          return `http://127.0.0.1:4321/mcp/proxy/${encodeURIComponent(target.name)}`;
+        };
+
+        const configuredSkald = {
+          type: "http" as const,
+          name: "skald",
+          url: "http://127.0.0.1:4321/mcp/proxy/skald",
+          headers: [{ name: "Authorization", value: "Bearer session-token" }],
+        };
+        const t3Server = {
+          name: "t3-code",
+          command: "/usr/bin/node",
+          args: [],
+          env: [],
+        };
+
+        const runtime = yield* flavor.makeRuntime({
+          cwd: workspace,
+          mcpServers: [t3Server, configuredSkald],
+          httpMcpServers: [configuredSkald],
+          mcpAuthorizationHeader: "Bearer session-token",
+          proxyTargets,
+          registerProxyTarget,
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+
+        assert.deepEqual(
+          receivedInput?.mcpServers?.map((server) => server.name),
+          ["t3-code", "skald_skald"],
+        );
+        assert.deepEqual(
+          receivedInput?.httpMcpServers?.map((server) => server.name),
+          ["skald_skald"],
+        );
+        assert.deepEqual(proxyTargets.get("skald_skald"), {
+          name: "skald_skald",
+          url: "https://skald-mcp.example.test/orgs/123/mcp",
+          headers: { "X-Plugin": "1", "X-Org": "atli" },
+          clientId: "pre-client",
+          clientSecret: "pre-secret",
+          displayName: "skald",
+        });
+
+        yield* runtime.resumeSession("session-1", {
+          mcpServers: [t3Server, configuredSkald],
+          httpMcpServers: [configuredSkald],
+        });
+        assert.deepEqual(
+          resumedOptions?.mcpServers?.map((server) => server.name),
+          ["t3-code", "skald_skald"],
+        );
+        assert.deepEqual(
+          resumedOptions?.httpMcpServers?.map((server) => server.name),
+          ["skald_skald"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
 
 describe("AntigravityAdapterV2 session open", () => {

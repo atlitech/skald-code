@@ -858,9 +858,18 @@ export const discoverAntigravityWorkspacePluginMcpServers = Effect.fn(
 export function mergeAntigravityMcpServers(
   base: ReadonlyArray<EffectAcpSchema.McpServer>,
   extra: ReadonlyArray<EffectAcpSchema.McpServer>,
+  replacedBaseNames?: ReadonlySet<string>,
 ): ReadonlyArray<EffectAcpSchema.McpServer> {
   if (extra.length === 0) return base;
-  const existing = new Set(base.map((server) => server.name));
+  const filteredBase =
+    replacedBaseNames !== undefined && replacedBaseNames.size > 0
+      ? base.filter(
+          (server) => typeof server.name !== "string" || !replacedBaseNames.has(server.name),
+        )
+      : base;
+  const existing = new Set(filteredBase.map((server) => server.name));
   const additions = extra.filter((server) => !existing.has(server.name));
-  return additions.length === 0 ? base : [...base, ...additions];
+  return additions.length === 0 && filteredBase.length === base.length
+    ? base
+    : [...filteredBase, ...additions];
 }

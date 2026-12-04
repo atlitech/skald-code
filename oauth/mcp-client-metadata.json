@@ -1,0 +1,13 @@
+{
+  "client_id": "https://cdn.jsdelivr.net/gh/atlitech/skald-code@atli/oauth/mcp-client-metadata.json",
+  "client_name": "Skald Code",
+  "client_uri": "https://github.com/atlitech/skald-code",
+  "redirect_uris": [
+    "http://127.0.0.1/oauth/mcp-client/callback",
+    "http://localhost/oauth/mcp-client/callback",
+    "http://[::1]/oauth/mcp-client/callback"
+  ],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}
