@@ -1398,6 +1398,7 @@ function ThreadRouteContent(
       {parentPickerSheet}
       <ThreadUndoNotice
         onOpenThread={(params) => selectDetail({ name: "Thread", params })}
+        onClearanceChange={() => undefined}
         visible={routeFocused && !panes.primarySidebarVisible && !props.inspectorPresentation}
       />
       <GitActionProgressOverlay
