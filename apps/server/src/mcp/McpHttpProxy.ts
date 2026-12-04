@@ -46,20 +46,17 @@ import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
 
 const UPSTREAM_REQUEST_TIMEOUT = Duration.minutes(5);
 const MAX_CACHED_CATALOGS = 256;
-const FORWARDED_REQUEST_HEADERS = [
-  "accept",
-  "content-type",
-  "last-event-id",
-  "mcp-method",
-  "mcp-name",
-  "mcp-protocol-version",
-  "mcp-session-id",
-] as const;
+const FORWARDED_REQUEST_HEADERS = new Set(["accept", "content-type", "last-event-id"]);
+// MCP 2026-07-28 servers reject a call whose mcp-* headers are missing, and tools choose
+// their own Mcp-Param-<name> headers, so every mcp-* header passes through.
+const isForwardedRequestHeader = (name: string) =>
+  name.startsWith("mcp-") || FORWARDED_REQUEST_HEADERS.has(name);
 const FORWARDED_RESPONSE_HEADERS = [
   "cache-control",
   "content-type",
   "mcp-protocol-version",
   "mcp-session-id",
+  "retry-after",
   "x-accel-buffering",
 ] as const;
 
@@ -317,9 +314,8 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
           if (name.toLowerCase() === "authorization") continue;
           outbound = HttpClientRequest.setHeader(outbound, name, value);
         }
-        for (const name of FORWARDED_REQUEST_HEADERS) {
-          const value = request.headers[name];
-          if (value !== undefined) {
+        for (const [name, value] of Object.entries(request.headers)) {
+          if (isForwardedRequestHeader(name)) {
             outbound = HttpClientRequest.setHeader(outbound, name, value);
           }
         }
