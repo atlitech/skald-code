@@ -1216,27 +1216,44 @@ const writeAcpMcpCallLauncher = Effect.fn("AcpAdapterV2.writeAcpMcpCallLauncher"
 function acpUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
   resolveCommand: (server: string, command: string) => string,
+  proxiedServerNames?: ReadonlySet<string>,
+  toolExposure?: McpProviderSession.McpToolExposureMode,
 ): ReadonlyArray<EffectAcpSchema.McpServer> {
-  return servers.map((server) =>
-    server.transport.type === "stdio"
-      ? {
-          // Untyped like T3's own entry: the shape every ACP version accepts.
-          name: server.name,
-          command: resolveCommand(server.name, server.transport.command),
-          args: [...server.transport.args],
-          env: Object.entries(mcpServerVariableRecord(server.transport.env)).map(
-            ([name, value]) => ({ name, value }),
-          ),
-        }
-      : {
-          type: "http" as const,
-          name: server.name,
-          url: server.transport.url,
-          headers: Object.entries(mcpServerVariableRecord(server.transport.headers)).map(
-            ([name, value]) => ({ name, value }),
-          ),
-        },
-  );
+  return servers.map((server) => {
+    if (server.transport.type === "stdio") {
+      return {
+        // Untyped like T3's own entry: the shape every ACP version accepts.
+        name: server.name,
+        command: resolveCommand(server.name, server.transport.command),
+        args: [...server.transport.args],
+        env: Object.entries(mcpServerVariableRecord(server.transport.env)).map(([name, value]) => ({
+          name,
+          value,
+        })),
+      };
+    }
+    const headers = Object.entries(mcpServerVariableRecord(server.transport.headers)).map(
+      ([name, value]) => ({ name, value }),
+    );
+    if (
+      toolExposure === "deferred-proxy" &&
+      proxiedServerNames?.has(server.name) &&
+      !headers.some(
+        (header) => header.name.toLowerCase() === McpProviderSession.MCP_TOOL_EXPOSURE_HEADER,
+      )
+    ) {
+      headers.push({
+        name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER,
+        value: toolExposure,
+      });
+    }
+    return {
+      type: "http" as const,
+      name: server.name,
+      url: server.transport.url,
+      headers,
+    };
+  });
 }
 
 function acpMcpContext(
@@ -1252,9 +1269,16 @@ function acpMcpContext(
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
+  const proxiedServerNames =
+    session.proxyTargets === undefined ? undefined : new Set(session.proxyTargets.keys());
   // Both lists carry them: an agent that takes T3's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
-  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
+  const userServers = acpUserMcpServers(
+    session.tools?.servers ?? [],
+    resolveCommand,
+    proxiedServerNames,
+    exposure,
+  );
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [

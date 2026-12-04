@@ -24,6 +24,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpProxy from "./McpHttpProxy.ts";
+import { DEFERRED_PROXY_MAX_SEARCH_RESULT_BYTES } from "./McpProxyToolExposure.ts";
 import * as McpServerOAuth from "./McpServerOAuth.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpServerOAuthHttp from "./mcpServerOAuthHttp.ts";
@@ -452,6 +453,404 @@ describe("McpHttpProxy", () => {
               });
               assert.equal(alias401.status, 401);
               assert.equal(authRequiredEvents.at(-1)?.serverName, "skald");
+            }),
+        );
+      }),
+  );
+
+  it.live(
+    "defers oversized proxied HTTP MCP catalogs behind tool_search and tool_call only when t3-tool-exposure is deferred-proxy",
+    () =>
+      Effect.gen(function* () {
+        const hugeDescription = `Returns plans waiting on people. ${"Detailed workflow instructions. ".repeat(650)}`;
+        const largeSchema = {
+          type: "object",
+          properties: {
+            projectId: { type: "string", description: "Target project ID" },
+            includeArchived: { type: "boolean" },
+          },
+          required: ["projectId"],
+        };
+        const page1Tools = [
+          ...Array.from({ length: 12 }, (_, index) => ({
+            name: `plan_tool_${index + 1}`,
+            description: `Plan helper tool ${index + 1}`,
+            inputSchema: { type: "object", properties: { id: { type: "string" } } },
+          })),
+          {
+            name: "plan_awaiting_people",
+            description: hugeDescription,
+            inputSchema: largeSchema,
+          },
+        ];
+        const page2Tools = [
+          ...Array.from({ length: 8 }, (_, index) => ({
+            name: `finding_tool_${index + 1}`,
+            description: `Finding helper tool ${index + 1}`,
+            inputSchema: { type: "object", properties: { findingId: { type: "string" } } },
+          })),
+          {
+            name: "finding_respond",
+            description: "Respond to a review finding thread.",
+            inputSchema: {
+              type: "object",
+              properties: { findingId: { type: "string" }, message: { type: "string" } },
+              required: ["findingId", "message"],
+            },
+          },
+        ];
+        const smallTools = [
+          {
+            name: "ping",
+            description: "Ping upstream",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ];
+        const preFacadeTools = [
+          {
+            name: "tool_search",
+            description: "Upstream search",
+            inputSchema: { type: "object", properties: { query: { type: "string" } } },
+          },
+          {
+            name: "tool_call",
+            description: "Upstream call",
+            inputSchema: { type: "object", properties: { name: { type: "string" } } },
+          },
+          ...Array.from({ length: 20 }, (_, index) => ({
+            name: `extra_${index + 1}`,
+            description: `Extra tool ${index + 1}`,
+            inputSchema: { type: "object", properties: {} },
+          })),
+        ];
+
+        const upstreamSeenExposureHeaders: Array<string | null> = [];
+        const upstreamForwardedCalls: Array<Record<string, unknown>> = [];
+        let listRequestCount = 0;
+
+        const sseResponse = (payload: unknown, sessionId?: string) =>
+          new Response(`event: message\ndata: ${JSON.stringify(payload)}\n\n`, {
+            status: 200,
+            headers: {
+              "content-type": "text/event-stream",
+              ...(sessionId === undefined ? {} : { "mcp-session-id": sessionId }),
+            },
+          });
+
+        yield* withProxyHarness(
+          ({ url, headers, body }) => {
+            upstreamSeenExposureHeaders.push(headers.get("t3-tool-exposure"));
+            const rpc = JSON.parse(body || "{}") as {
+              id?: unknown;
+              method?: string;
+              params?: Record<string, unknown>;
+            };
+
+            if (url === "https://small.example.test/mcp") {
+              return Effect.succeed(
+                jsonResponse({ jsonrpc: "2.0", id: rpc.id, result: { tools: smallTools } }),
+              );
+            }
+            if (url === "https://facade.example.test/mcp") {
+              return Effect.succeed(
+                jsonResponse({ jsonrpc: "2.0", id: rpc.id, result: { tools: preFacadeTools } }),
+              );
+            }
+            if (rpc.method === "initialize") {
+              return Effect.succeed(
+                new Response(
+                  JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: rpc.id,
+                    result: { protocolVersion: "2025-03-26" },
+                  }),
+                  {
+                    status: 200,
+                    headers: {
+                      "content-type": "application/json",
+                      "mcp-session-id": "skald-sess-1",
+                    },
+                  },
+                ),
+              );
+            }
+            if (rpc.method === "tools/list") {
+              listRequestCount += 1;
+              if (rpc.params?.cursor === "page-2") {
+                return Effect.succeed(
+                  sseResponse(
+                    { jsonrpc: "2.0", id: rpc.id, result: { tools: page2Tools } },
+                    "skald-sess-1",
+                  ),
+                );
+              }
+              return Effect.succeed(
+                sseResponse(
+                  {
+                    jsonrpc: "2.0",
+                    id: rpc.id,
+                    result: { tools: page1Tools, nextCursor: "page-2" },
+                  },
+                  "skald-sess-1",
+                ),
+              );
+            }
+            if (rpc.method === "tools/call") {
+              upstreamForwardedCalls.push(rpc);
+              return Effect.succeed(
+                jsonResponse({
+                  jsonrpc: "2.0",
+                  id: rpc.id,
+                  result: {
+                    content: [
+                      {
+                        type: "text",
+                        text: JSON.stringify({
+                          called: rpc.params?.name,
+                          args: rpc.params?.arguments,
+                          meta: rpc.params?._meta,
+                        }),
+                      },
+                    ],
+                  },
+                }),
+              );
+            }
+            return Effect.succeed(new Response("Not Found", { status: 404 }));
+          },
+          ({ fetch, registry, sessions }) =>
+            Effect.gen(function* () {
+              const issued = yield* registry.issue({
+                threadId: THREAD_ID,
+                providerInstanceId: PROVIDER_INSTANCE_ID,
+              });
+              const { proxyTargets, registerProxyTarget } = McpHttpProxy.rewriteMcpServersForProxy({
+                servers: [
+                  {
+                    name: McpServerName.make("skald"),
+                    transport: { type: "http", url: MCP_URL, headers: [] },
+                  },
+                  {
+                    name: McpServerName.make("small"),
+                    transport: {
+                      type: "http",
+                      url: "https://small.example.test/mcp",
+                      headers: [],
+                    },
+                  },
+                  {
+                    name: McpServerName.make("facade"),
+                    transport: {
+                      type: "http",
+                      url: "https://facade.example.test/mcp",
+                      headers: [],
+                    },
+                  },
+                ],
+                mcpEndpoint: issued.config.endpoint,
+                authorizationHeader: issued.config.authorizationHeader,
+              });
+              registerProxyTarget({
+                name: "skald_skald",
+                url: MCP_URL,
+                headers: {},
+                displayName: "skald",
+              });
+              yield* sessions.set({ ...issued.config, proxyTargets });
+
+              const postMcp = (
+                serverPath: string,
+                payload: Record<string, unknown>,
+                extraHeaders: Record<string, string> = {},
+              ) =>
+                fetch(`/mcp/proxy/${serverPath}`, {
+                  method: "POST",
+                  headers: {
+                    authorization: issued.config.authorizationHeader,
+                    "content-type": "application/json",
+                    accept: "application/json, text/event-stream",
+                    ...extraHeaders,
+                  },
+                  body: JSON.stringify(payload),
+                });
+
+              // Without t3-tool-exposure: deferred-proxy (Claude/Codex), upstream SSE passes through untouched.
+              const rawList = yield* postMcp("skald_skald", {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/list",
+              });
+              assert.equal(rawList.status, 200);
+              assert.equal(rawList.headers.get("content-type"), "text/event-stream");
+              assert.include(yield* Effect.promise(() => rawList.text()), "plan_awaiting_people");
+
+              // Small toolsets pass through directly even in deferred-proxy mode.
+              const smallList = yield* postMcp(
+                "small",
+                { jsonrpc: "2.0", id: 2, method: "tools/list" },
+                { "t3-tool-exposure": "deferred-proxy" },
+              );
+              assert.equal(smallList.status, 200);
+              const smallBody = (yield* Effect.promise(() => smallList.json())) as {
+                result: { tools: Array<{ name: string }> };
+              };
+              assert.deepEqual(
+                smallBody.result.tools.map((tool) => tool.name),
+                ["ping"],
+              );
+
+              // Upstream servers that already expose tool_search + tool_call pass through untouched.
+              const facadeList = yield* postMcp(
+                "facade",
+                { jsonrpc: "2.0", id: 3, method: "tools/list" },
+                { "t3-tool-exposure": "deferred-proxy" },
+              );
+              const facadeBody = (yield* Effect.promise(() => facadeList.json())) as {
+                result: { tools: Array<{ name: string }> };
+              };
+              assert.equal(facadeBody.result.tools.length, 22);
+
+              // Large paginated SSE server collapses to tool_search + tool_call in deferred-proxy mode.
+              const deferredList = yield* postMcp(
+                "skald_skald",
+                { jsonrpc: "2.0", id: 4, method: "tools/list" },
+                { "t3-tool-exposure": "deferred-proxy" },
+              );
+              assert.equal(deferredList.status, 200);
+              assert.equal(deferredList.headers.get("mcp-session-id"), "skald-sess-1");
+              const deferredBody = (yield* Effect.promise(() => deferredList.json())) as {
+                result: { tools: Array<{ name: string; description: string }> };
+              };
+              assert.deepEqual(
+                deferredBody.result.tools.map((tool) => tool.name),
+                ["tool_search", "tool_call"],
+              );
+              assert.include(deferredBody.result.tools[0]!.description, "22 deferred tools");
+              assert.include(deferredBody.result.tools[0]!.description, '"skald"');
+              assert.include(deferredBody.result.tools[0]!.description, "plan_*");
+              assert.include(deferredBody.result.tools[0]!.description, "finding_*");
+
+              // Exact search on a tool with a ~20 KB description keeps the full inputSchema under 8 KB.
+              const exactSearch = yield* postMcp(
+                "skald_skald",
+                {
+                  jsonrpc: "2.0",
+                  id: 5,
+                  method: "tools/call",
+                  params: {
+                    name: "tool_search",
+                    arguments: { query: "plan_awaiting_people" },
+                  },
+                },
+                { "t3-tool-exposure": "deferred-proxy", "mcp-session-id": "skald-sess-1" },
+              );
+              assert.equal(exactSearch.status, 200);
+              const exactSearchRpc = (yield* Effect.promise(() => exactSearch.json())) as {
+                result: { content: Array<{ text: string }> };
+              };
+              const searchPayloadText = exactSearchRpc.result.content[0]!.text;
+              assert.isAtMost(
+                Buffer.byteLength(searchPayloadText, "utf8"),
+                DEFERRED_PROXY_MAX_SEARCH_RESULT_BYTES,
+              );
+              const parsedSearch = JSON.parse(searchPayloadText) as {
+                totalTools: number;
+                tools: Array<{ name: string; description: string; inputSchema?: unknown }>;
+              };
+              assert.equal(parsedSearch.totalTools, 22);
+              assert.equal(parsedSearch.tools[0]?.name, "plan_awaiting_people");
+              assert.deepEqual(parsedSearch.tools[0]?.inputSchema, largeSchema);
+              assert.isBelow(parsedSearch.tools[0]!.description.length, hugeDescription.length);
+
+              // Page-2 tools are searchable too.
+              const page2Search = yield* postMcp(
+                "skald_skald",
+                {
+                  jsonrpc: "2.0",
+                  id: 6,
+                  method: "tools/call",
+                  params: { name: "tool_search", arguments: { query: "finding respond" } },
+                },
+                { "t3-tool-exposure": "deferred-proxy", "mcp-session-id": "skald-sess-1" },
+              );
+              const page2SearchRpc = (yield* Effect.promise(() => page2Search.json())) as {
+                result: { content: Array<{ text: string }> };
+              };
+              const parsedPage2 = JSON.parse(page2SearchRpc.result.content[0]!.text) as {
+                tools: Array<{ name: string }>;
+              };
+              assert.equal(parsedPage2.tools[0]?.name, "finding_respond");
+
+              // tool_call unwraps to the real upstream tool name, arguments, and _meta.
+              const delegatedCall = yield* postMcp(
+                "skald_skald",
+                {
+                  jsonrpc: "2.0",
+                  id: 7,
+                  method: "tools/call",
+                  params: {
+                    name: "tool_call",
+                    arguments: {
+                      name: "finding_respond",
+                      arguments: { findingId: "f-1", message: "Fixed" },
+                      toolSummary: "Respond to finding",
+                    },
+                    _meta: { progressToken: "prog-7" },
+                  },
+                },
+                { "t3-tool-exposure": "deferred-proxy", "mcp-session-id": "skald-sess-1" },
+              );
+              assert.equal(delegatedCall.status, 200);
+              const delegatedRpc = (yield* Effect.promise(() => delegatedCall.json())) as {
+                result: { content: Array<{ text: string }> };
+              };
+              assert.deepEqual(JSON.parse(delegatedRpc.result.content[0]!.text), {
+                called: "finding_respond",
+                args: { findingId: "f-1", message: "Fixed" },
+                meta: { progressToken: "prog-7" },
+              });
+              assert.equal(upstreamForwardedCalls.length, 1);
+
+              // Invalid tool_call payloads return JSON-RPC -32602 without calling upstream.
+              const recursiveCall = yield* postMcp(
+                "skald_skald",
+                {
+                  jsonrpc: "2.0",
+                  id: 8,
+                  method: "tools/call",
+                  params: { name: "tool_call", arguments: { name: "tool_call" } },
+                },
+                { "t3-tool-exposure": "deferred-proxy" },
+              );
+              const recursiveRpc = (yield* Effect.promise(() => recursiveCall.json())) as {
+                error?: { code: number };
+              };
+              assert.equal(recursiveRpc.error?.code, -32602);
+              assert.equal(upstreamForwardedCalls.length, 1);
+
+              // initialize invalidates the cache, and a subsequent tool_search lazily reloads tools/list.
+              const countBeforeInit = listRequestCount;
+              const reinit = yield* postMcp(
+                "skald_skald",
+                { jsonrpc: "2.0", id: 9, method: "initialize" },
+                { "t3-tool-exposure": "deferred-proxy" },
+              );
+              assert.equal(reinit.status, 200);
+              const lazySearch = yield* postMcp(
+                "skald_skald",
+                {
+                  jsonrpc: "2.0",
+                  id: 10,
+                  method: "tools/call",
+                  params: { name: "tool_search", arguments: { query: "finding_respond" } },
+                },
+                { "t3-tool-exposure": "deferred-proxy", "mcp-session-id": "skald-sess-1" },
+              );
+              assert.equal(lazySearch.status, 200);
+              assert.isAbove(listRequestCount, countBeforeInit);
+
+              // t3-tool-exposure is never leaked to upstream servers.
+              assert.isTrue(upstreamSeenExposureHeaders.every((header) => header === null));
             }),
         );
       }),

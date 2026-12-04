@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ChatFileAttachment,
   EnvironmentId,
+  McpServerName,
   MessageId,
   NodeId,
   ProjectId,
@@ -650,6 +651,16 @@ describe("AntigravityAdapterV2 workspace plugin MCP preloading", () => {
           receivedInput?.httpMcpServers?.map((server) => server.name),
           ["skald_skald"],
         );
+        const rewrittenPlugin = receivedInput?.httpMcpServers?.[0];
+        assert.deepEqual(
+          rewrittenPlugin !== undefined && "headers" in rewrittenPlugin
+            ? rewrittenPlugin.headers
+            : undefined,
+          [
+            { name: "Authorization", value: "Bearer session-token" },
+            { name: "t3-tool-exposure", value: "deferred-proxy" },
+          ],
+        );
         assert.deepEqual(proxyTargets.get("skald_skald"), {
           name: "skald_skald",
           url: "https://skald-mcp.example.test/orgs/123/mcp",
@@ -1226,6 +1237,44 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         endpoint: "http://127.0.0.1:3773/mcp",
         authorizationHeader: "Bearer antigravity-html-render-token",
         browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("skald"),
+              transport: {
+                type: "http",
+                url: "http://127.0.0.1:3773/mcp/proxy/skald",
+                headers: [
+                  {
+                    name: "Authorization",
+                    value: "Bearer antigravity-html-render-token",
+                    sensitive: true,
+                  },
+                ],
+              },
+            },
+            {
+              name: McpServerName.make("github"),
+              transport: {
+                type: "http",
+                url: "https://api.githubcopilot.com/mcp/",
+                headers: [{ name: "Authorization", value: "Bearer ghp_123", sensitive: true }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "html-render-tools",
+        },
+        proxyTargets: new Map([
+          [
+            "skald",
+            {
+              name: "skald",
+              url: "https://skald-mcp.example.test/mcp",
+              headers: {},
+            },
+          ],
+        ]),
       });
       const page = (name: string) => ({
         attachmentId: `${threadId}-${name}-html`,
@@ -1573,6 +1622,25 @@ describe("AntigravityAdapterV2 html_render pages", () => {
             "value" in entry &&
             entry.value === "deferred-proxy",
         ),
+      );
+      const proxiedUserServer = capturedMcpServers!.http.find((server) => server.name === "skald");
+      const unproxiedUserServer = capturedMcpServers!.http.find(
+        (server) => server.name === "github",
+      );
+      assert.deepEqual(
+        proxiedUserServer !== undefined && "headers" in proxiedUserServer
+          ? proxiedUserServer.headers
+          : undefined,
+        [
+          { name: "Authorization", value: "Bearer antigravity-html-render-token" },
+          { name: "t3-tool-exposure", value: "deferred-proxy" },
+        ],
+      );
+      assert.deepEqual(
+        unproxiedUserServer !== undefined && "headers" in unproxiedUserServer
+          ? unproxiedUserServer.headers
+          : undefined,
+        [{ name: "Authorization", value: "Bearer ghp_123" }],
       );
     }).pipe(Effect.provide(layerSession)),
   );
