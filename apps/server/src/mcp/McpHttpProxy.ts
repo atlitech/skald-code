@@ -31,6 +31,8 @@ const FORWARDED_REQUEST_HEADERS = [
   "accept",
   "content-type",
   "last-event-id",
+  "mcp-method",
+  "mcp-name",
   "mcp-protocol-version",
   "mcp-session-id",
 ] as const;

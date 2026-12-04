@@ -290,7 +290,12 @@ describe("McpHttpProxy", () => {
                   JSON.stringify({
                     jsonrpc: "2.0",
                     id: 1,
-                    result: { ok: true, xOrg: headers.get("x-org") },
+                    result: {
+                      ok: true,
+                      xOrg: headers.get("x-org"),
+                      method: headers.get("mcp-method"),
+                      name: headers.get("mcp-name"),
+                    },
                   }),
                   {
                     status: 200,
@@ -381,15 +386,27 @@ describe("McpHttpProxy", () => {
                 headers: {
                   authorization: issued.config.authorizationHeader,
                   "content-type": "application/json",
+                  "mcp-method": "tools/call",
+                  "mcp-name": "list_items",
                 },
-                body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+                body: JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  method: "tools/call",
+                  params: { name: "list_items", arguments: {} },
+                }),
               });
               assert.equal(afterSignIn.status, 200);
               assert.equal(afterSignIn.headers.get("mcp-session-id"), "upstream-sess-1");
               assert.deepEqual(yield* Effect.promise(() => afterSignIn.json()), {
                 jsonrpc: "2.0",
                 id: 1,
-                result: { ok: true, xOrg: "atli" },
+                result: {
+                  ok: true,
+                  xOrg: "atli",
+                  method: "tools/call",
+                  name: "list_items",
+                },
               });
 
               // Simulate upstream rejecting stale token-v1 -> proxy auto-refreshes and retries once.
@@ -400,10 +417,14 @@ describe("McpHttpProxy", () => {
                 headers: {
                   authorization: issued.config.authorizationHeader,
                   "content-type": "application/json",
+                  "mcp-method": "server/discover",
                 },
-                body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+                body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "server/discover" }),
               });
               assert.equal(afterRefresh.status, 200);
+              assert.deepInclude(yield* Effect.promise(() => afterRefresh.json()), {
+                result: { ok: true, xOrg: "atli", method: "server/discover", name: null },
+              });
               assert.deepEqual(upstreamAuthHeaders, ["Bearer token-v1", "Bearer token-v2"]);
 
               // Self-hosted CIMD metadata endpoint serves JSON over HTTPS and 404 over loopback HTTP.
