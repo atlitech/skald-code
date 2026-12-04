@@ -31,7 +31,9 @@ import { MCP_HTTP_PROXY_PREFIX } from "../httpCors.ts";
 import {
   buildDeferredProxyTools,
   DEFERRED_PROXY_MAX_LIST_PAGES,
+  encodeMcpHeaderValue,
   extractJsonRpcResponse,
+  extractMcpParamHeaders,
   jsonRpcErrorResponse,
   jsonRpcSuccessResponse,
   parseJsonRpcObject,
@@ -51,6 +53,8 @@ const FORWARDED_REQUEST_HEADERS = new Set(["accept", "content-type", "last-event
 // their own Mcp-Param-<name> headers, so every mcp-* header passes through.
 const isForwardedRequestHeader = (name: string) =>
   name.startsWith("mcp-") || FORWARDED_REQUEST_HEADERS.has(name);
+const isToolCallRoutingHeader = (name: string) =>
+  name === "mcp-name" || name.startsWith("mcp-param-");
 const FORWARDED_RESPONSE_HEADERS = [
   "cache-control",
   "content-type",
@@ -305,6 +309,7 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
       readonly method: "GET" | "POST" | "DELETE";
       readonly bodyBytes?: Uint8Array | undefined;
       readonly headerOverrides?: Readonly<Record<string, string | undefined>> | undefined;
+      readonly omitRequestHeaders?: ((name: string) => boolean) | undefined;
     }) {
       const executeUpstream = Effect.fn("McpHttpProxy.executeUpstream")(function* (
         accessToken: string | undefined,
@@ -315,7 +320,7 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
           outbound = HttpClientRequest.setHeader(outbound, name, value);
         }
         for (const [name, value] of Object.entries(request.headers)) {
-          if (isForwardedRequestHeader(name)) {
+          if (isForwardedRequestHeader(name) && !(input.omitRequestHeaders?.(name) ?? false)) {
             outbound = HttpClientRequest.setHeader(outbound, name, value);
           }
         }
@@ -406,16 +411,32 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
     const catalogKey = `${scope.thread.providerSessionId}\0${serverName}\0${target.url}`;
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     const rpcRequest = method === "POST" ? parseJsonRpcObject(bodyBytes) : undefined;
+    const requestMeta =
+      isRecord(rpcRequest?.params) && isRecord(rpcRequest.params._meta)
+        ? rpcRequest.params._meta
+        : undefined;
 
-    if (method === "DELETE" || rpcRequest?.method === "initialize") {
+    if (
+      method === "DELETE" ||
+      rpcRequest?.method === "initialize" ||
+      rpcRequest?.method === "server/discover"
+    ) {
       catalogs.delete(catalogKey);
     }
 
     const fetchAndCacheToolsList = Effect.fn("McpHttpProxy.fetchAndCacheToolsList")(function* (
       requestId: unknown,
       firstPageBody: Uint8Array,
+      pageMeta?: Record<string, unknown> | undefined,
     ) {
-      const firstResult = yield* sendUpstream({ method: "POST", bodyBytes: firstPageBody });
+      const toolsListHeaderOverrides =
+        request.headers["mcp-method"] !== undefined ? { "mcp-method": "tools/list" } : undefined;
+      const firstResult = yield* sendUpstream({
+        method: "POST",
+        bodyBytes: firstPageBody,
+        omitRequestHeaders: isToolCallRoutingHeader,
+        headerOverrides: toolsListHeaderOverrides,
+      });
       if (firstResult._tag === "response") {
         return { _tag: "early" as const, response: firstResult.response };
       }
@@ -451,6 +472,11 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
       }
 
       const allTools: Array<ProxiedMcpTool> = [...firstParsed.tools];
+      const {
+        tools: _firstTools,
+        nextCursor: _firstNextCursor,
+        ...resultEnvelope
+      } = isRecord(firstRpc?.result) ? firstRpc.result : {};
       let nextCursor = firstParsed.nextCursor;
       let hadMultiplePages = false;
       const seenCursors = new Set<string>();
@@ -472,13 +498,18 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
             jsonrpc: "2.0",
             id: requestId,
             method: "tools/list",
-            params: { cursor: nextCursor },
+            params: {
+              cursor: nextCursor,
+              ...(pageMeta === undefined ? {} : { _meta: pageMeta }),
+            },
           }),
         );
         const pageResult = yield* sendUpstream({
           method: "POST",
           bodyBytes: pageRequestBody,
+          omitRequestHeaders: isToolCallRoutingHeader,
           headerOverrides: {
+            ...toolsListHeaderOverrides,
             "mcp-session-id": sessionId,
             "mcp-protocol-version": protocolVersion,
           },
@@ -509,6 +540,7 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
         _tag: "loaded" as const,
         deferred,
         tools: allTools,
+        resultEnvelope,
         hadMultiplePages,
         firstBytes,
         firstStatus: firstUpstream.status,
@@ -530,7 +562,7 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
         ) &&
         bodyBytes !== undefined
       ) {
-        const listed = yield* fetchAndCacheToolsList(rpcRequest.id, bodyBytes);
+        const listed = yield* fetchAndCacheToolsList(rpcRequest.id, bodyBytes, requestMeta);
         if (listed._tag === "early" || listed._tag === "passthrough") {
           return listed.response;
         }
@@ -542,7 +574,10 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
             });
           }
           return jsonRpcHttpResponse(
-            jsonRpcSuccessResponse(rpcRequest.id, { tools: listed.tools }),
+            jsonRpcSuccessResponse(rpcRequest.id, {
+              ...listed.resultEnvelope,
+              tools: listed.tools,
+            }),
             listed.firstHeaders,
           );
         }
@@ -551,7 +586,10 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
           listed.tools,
         );
         return jsonRpcHttpResponse(
-          jsonRpcSuccessResponse(rpcRequest.id, { tools: virtualTools }),
+          jsonRpcSuccessResponse(rpcRequest.id, {
+            ...listed.resultEnvelope,
+            tools: virtualTools,
+          }),
           listed.firstHeaders,
         );
       }
@@ -563,15 +601,22 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
       ) {
         let cached = catalogs.get(catalogKey);
         if (cached === undefined) {
+          const lazyMeta =
+            requestMeta === undefined
+              ? undefined
+              : (() => {
+                  const { progressToken: _progressToken, ...rest } = requestMeta;
+                  return Object.keys(rest).length > 0 ? rest : undefined;
+                })();
           const lazyListBody = new TextEncoder().encode(
             JSON.stringify({
               jsonrpc: "2.0",
               id: "proxy-tools-list",
               method: "tools/list",
-              params: {},
+              params: lazyMeta === undefined ? {} : { _meta: lazyMeta },
             }),
           );
-          const listed = yield* fetchAndCacheToolsList("proxy-tools-list", lazyListBody);
+          const listed = yield* fetchAndCacheToolsList("proxy-tools-list", lazyListBody, lazyMeta);
           if (listed._tag === "early") {
             return listed.response;
           }
@@ -593,8 +638,12 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
               : undefined;
             const query = typeof args?.query === "string" ? args.query : "";
             const searchResult = searchProxiedTools(cached.tools, query);
+            const isMcp2026 =
+              request.headers["mcp-protocol-version"] === "2026-07-28" ||
+              requestMeta?.["io.modelcontextprotocol/protocolVersion"] === "2026-07-28";
             return jsonRpcHttpResponse(
               jsonRpcSuccessResponse(rpcRequest.id, {
+                ...(isMcp2026 ? { resultType: "complete" } : {}),
                 content: [{ type: "text", text: JSON.stringify(searchResult) }],
               }),
               sessionHeaders,
@@ -628,17 +677,36 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) => {
               sessionHeaders,
             );
           }
+          const targetArgs = rawTargetArgs ?? {};
           const rewrittenBody = new TextEncoder().encode(
             JSON.stringify({
               ...rpcRequest,
               params: {
                 ...rpcRequest.params,
                 name: targetName,
-                arguments: rawTargetArgs ?? {},
+                arguments: targetArgs,
               },
             }),
           );
-          const forwarded = yield* sendUpstream({ method: "POST", bodyBytes: rewrittenBody });
+          const hasRoutingHeaders =
+            request.headers["mcp-name"] !== undefined ||
+            request.headers["mcp-method"] !== undefined;
+          const targetTool = cached.tools.find((tool) => tool.name === targetName);
+          const forwarded = yield* sendUpstream({
+            method: "POST",
+            bodyBytes: rewrittenBody,
+            ...(hasRoutingHeaders
+              ? {
+                  omitRequestHeaders: isToolCallRoutingHeader,
+                  headerOverrides: {
+                    "mcp-name": encodeMcpHeaderValue(targetName),
+                    ...(targetTool === undefined
+                      ? {}
+                      : extractMcpParamHeaders(targetTool.inputSchema, targetArgs)),
+                  },
+                }
+              : {}),
+          });
           if (forwarded._tag === "response") {
             return forwarded.response;
           }
