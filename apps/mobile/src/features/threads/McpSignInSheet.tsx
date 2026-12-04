@@ -15,6 +15,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { usePreparedConnection } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -38,6 +39,7 @@ export function McpSignInSheet(props: {
   const m = useMessages();
   const insets = useSafeAreaInsets();
   const { server } = props.target;
+  const connection = usePreparedConnection(props.environmentId);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, {
     label: "start MCP sign-in",
     reportFailure: false,
@@ -45,6 +47,11 @@ export function McpSignInSheet(props: {
   });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, {
     label: "finish MCP sign-in",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const wait = useAtomCommand(threadEnvironment.mcpSignInWait, {
+    label: "wait MCP sign-in",
     reportFailure: false,
     reportDefect: false,
   });
@@ -76,7 +83,14 @@ export function McpSignInSheet(props: {
     setError(null);
     let page = url;
     if (page === null) {
-      const result = await start({ environmentId: props.environmentId, input: props.target });
+      const callbackOrigin = connection._tag === "Some" ? connection.value.httpBaseUrl : undefined;
+      const result = await start({
+        environmentId: props.environmentId,
+        input: {
+          ...props.target,
+          ...(callbackOrigin === undefined ? {} : { callbackOrigin }),
+        },
+      });
       if (closed.current) return;
       if (result._tag === "Failure") {
         setBusy(false);
@@ -90,6 +104,16 @@ export function McpSignInSheet(props: {
       }
       page = result.value.authorizationUrl;
       setUrl(page);
+      if (result.value.flowId) {
+        const flowId = result.value.flowId;
+        void wait({
+          environmentId: props.environmentId,
+          input: { ...props.target, flowId },
+        }).then((waited) => {
+          if (closed.current) return;
+          if (waited._tag === "Success") signedIn();
+        });
+      }
     }
     setBusy(false);
     if (!(await tryOpenExternalUrl(page, "provider-auth"))) {

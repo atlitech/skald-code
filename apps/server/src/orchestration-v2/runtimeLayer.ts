@@ -425,11 +425,16 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, layerProviderSessionManagerProvided)),
 );
 
+const layerMcpHttpProxyAuthNotifierProvided = McpSignIn.layerAuthNotifier.pipe(
+  Layer.provide(Layer.mergeAll(layerEventSink, ProjectionStore.layer, IdAllocator.layer)),
+);
+
 export const layer = Layer.mergeAll(
   layerCommandOutputHubProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
   layerMcpSignInProvided,
+  layerMcpHttpProxyAuthNotifierProvided,
   layerThreadManagementProvided,
   layerEffectWorkerProvided,
   layerProviderSessionManagerProvided,

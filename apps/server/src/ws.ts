@@ -10,6 +10,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import * as McpHttpProxy from "./mcp/McpHttpProxy.ts";
+import * as McpServerOAuth from "./mcp/McpServerOAuth.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -1515,6 +1518,7 @@ export const layerWsRpc = (
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
+      const mcpServerOAuth = yield* Effect.serviceOption(McpServerOAuth.McpServerOAuth);
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -2783,6 +2787,11 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
+        [WS_METHODS.providerMcpSignInWait]: (input) => mcpSignIn.wait(input),
+        [WS_METHODS.mcpServerAuthStart]: (input) => mcpSignIn.startServer(input),
+        [WS_METHODS.mcpServerAuthComplete]: (input) => mcpSignIn.completeServer(input),
+        [WS_METHODS.mcpServerAuthWait]: (input) => mcpSignIn.waitServer(input),
+        [WS_METHODS.mcpServerAuthSignOut]: (input) => mcpSignIn.signOutServer(input),
         [WS_METHODS.providerUploadFeedback]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(
@@ -2968,12 +2977,33 @@ export const layerWsRpc = (
               { concurrency: "unbounded", discard: true },
             );
           }
+          const settings = yield* serverSettings.getSettings;
+          const authStatuses = new Map<string, "none" | "signed-in" | "needs-auth">();
+          if (Option.isSome(mcpServerOAuth)) {
+            const effectiveProject = resolveProjectSettings(settings, projectId).settings;
+            for (const [name, entry] of Object.entries(effectiveProject.mcpServers)) {
+              if (
+                entry.transport.type !== "http" ||
+                McpHttpProxy.hasStaticAuthorizationHeader(entry.transport.headers) ||
+                !McpServerOAuth.isAllowedOAuthEndpointUrl(entry.transport.url)
+              ) {
+                continue;
+              }
+              const status = yield* mcpServerOAuth.value.getStatus({
+                serverName: name,
+                url: entry.transport.url,
+                clientId: entry.transport.oauth?.clientId,
+              });
+              authStatuses.set(name, status.status);
+            }
+          }
           return listAgentTools({
-            settings: yield* serverSettings.getSettings,
+            settings,
             projectId,
             overrides: thread?.toolOverrides,
             providers: yield* providerRegistry.getProviders,
             cwd,
+            authStatuses,
           });
         }),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>

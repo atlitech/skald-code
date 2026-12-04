@@ -102,6 +102,7 @@ import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
+import { McpServersAuthSettings } from "./McpServersAuthSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
@@ -1135,6 +1136,13 @@ export function EnvironmentProviderSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
+
+      <McpServersAuthSettings
+        key={`mcp-auth:${environmentId}:${representativeProjectId ?? "env"}`}
+        environmentId={environmentId}
+        projectId={representativeProjectId}
+        readOnly={readOnly}
+      />
 
       <UsageProviderSettings
         key={environmentId}

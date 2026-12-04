@@ -64,6 +64,8 @@ describe("listAgentTools", () => {
         definedBy: "settings",
         settingsEnabled: true,
         enabled: false,
+        transportType: "stdio",
+        authSupported: false,
       },
       {
         name: "github",
@@ -71,6 +73,8 @@ describe("listAgentTools", () => {
         definedBy: "settings",
         settingsEnabled: false,
         enabled: true,
+        transportType: "http",
+        authSupported: true,
       },
       {
         name: "tracker",
@@ -78,6 +82,8 @@ describe("listAgentTools", () => {
         definedBy: "project",
         settingsEnabled: true,
         enabled: true,
+        transportType: "stdio",
+        authSupported: false,
       },
     ]);
     // Skills are one row per name across providers; one a provider turned off is not offered.

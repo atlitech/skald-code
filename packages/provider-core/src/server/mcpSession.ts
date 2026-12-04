@@ -46,6 +46,14 @@ export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
   fingerprint: "",
 };
 
+export interface McpProxiedHttpTarget {
+  readonly name: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly clientId?: string | undefined;
+  readonly clientSecret?: string | undefined;
+}
+
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -69,6 +77,10 @@ export interface McpProviderSessionConfig {
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
+  /** Original HTTP targets behind `/mcp/proxy/:server`, keyed by server name. */
+  readonly proxyTargets?: ReadonlyMap<string, McpProxiedHttpTarget>;
+  /** Registers an additional HTTP MCP server (such as a workspace plugin) and returns its proxy URL. */
+  readonly registerProxyTarget?: (target: McpProxiedHttpTarget) => string;
 }
 
 export function withAgentDeviceEnvironment(

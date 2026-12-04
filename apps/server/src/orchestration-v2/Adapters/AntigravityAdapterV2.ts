@@ -19,6 +19,8 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import * as McpHttpProxy from "../../mcp/McpHttpProxy.ts";
+import * as McpServerOAuth from "../../mcp/McpServerOAuth.ts";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -177,6 +179,48 @@ export function makeAntigravityAcpAdapterFlavor(
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, options.fileSystem),
           Effect.provideService(Path.Path, options.path),
+          Effect.map((servers) => {
+            const registerProxyTarget = input.registerProxyTarget;
+            const authorizationHeader = input.mcpAuthorizationHeader;
+            if (registerProxyTarget === undefined || authorizationHeader === undefined) {
+              return servers;
+            }
+            return servers.map((server) => {
+              if (!("type" in server) || server.type !== "http") return server;
+              const serverName = typeof server.name === "string" ? server.name : undefined;
+              const serverUrl = typeof server.url === "string" ? server.url : undefined;
+              if (serverName === undefined || serverUrl === undefined) return server;
+              if (McpHttpProxy.isMcpProxyUrl(serverUrl)) return server;
+              if (!McpServerOAuth.isAllowedOAuthEndpointUrl(serverUrl)) return server;
+              const rawHeaders: ReadonlyArray<{ readonly name: string; readonly value: string }> =
+                Array.isArray(server.headers)
+                  ? server.headers.filter(
+                      (header): header is { readonly name: string; readonly value: string } =>
+                        typeof header === "object" &&
+                        header !== null &&
+                        "name" in header &&
+                        "value" in header &&
+                        typeof header.name === "string" &&
+                        typeof header.value === "string",
+                    )
+                  : [];
+              if (McpHttpProxy.hasStaticAuthorizationHeader(rawHeaders)) return server;
+              const headers: Record<string, string> = {};
+              for (const header of rawHeaders) {
+                headers[header.name] = header.value;
+              }
+              const proxyUrl = registerProxyTarget({
+                name: serverName,
+                url: serverUrl,
+                headers,
+              });
+              return {
+                ...server,
+                url: proxyUrl,
+                headers: [{ name: "Authorization", value: authorizationHeader }],
+              };
+            });
+          }),
         );
       const mergeActivationMcp = Effect.fnUntraced(function* (
         activationOptions: AcpSessionRuntime.AcpSessionActivationOptions | undefined,

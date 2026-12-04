@@ -195,6 +195,11 @@ describe("command permissions", () => {
     { method: WS_METHODS.workspaceAddTaskFolderRepository, scope: AuthSourceControlWriteScope },
     { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
     { method: WS_METHODS.providerMcpSignInComplete, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.providerMcpSignInWait, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.mcpServerAuthStart, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.mcpServerAuthComplete, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.mcpServerAuthWait, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.mcpServerAuthSignOut, scope: AuthProvidersManageScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>
     Effect.gen(function* () {
       const registry = yield* setup;

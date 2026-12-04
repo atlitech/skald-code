@@ -181,6 +181,9 @@ export const AgentToolsListInput = Schema.Struct({
 });
 export type AgentToolsListInput = typeof AgentToolsListInput.Type;
 
+export const McpServerAuthStatus = Schema.Literals(["none", "signed-in", "needs-auth"]);
+export type McpServerAuthStatus = typeof McpServerAuthStatus.Type;
+
 export const AgentToolsMcpServer = Schema.Struct({
   name: McpServerName,
   /** Its command line or URL, never a secret. */
@@ -190,6 +193,10 @@ export const AgentToolsMcpServer = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
+  transportType: Schema.optional(Schema.Literals(["stdio", "http"])),
+  /** True when Skald Code manages OAuth sign-in for this HTTP MCP server. */
+  authSupported: Schema.optional(Schema.Boolean),
+  authStatus: Schema.optional(McpServerAuthStatus),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 
