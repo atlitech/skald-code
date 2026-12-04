@@ -18,7 +18,10 @@ import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import type { McpProxiedHttpTarget } from "@t3tools/provider-core/server/mcpSession";
+import {
+  MCP_TOOL_EXPOSURE_HEADER,
+  type McpProxiedHttpTarget,
+} from "@t3tools/provider-core/server/mcpSession";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as McpHttpProxy from "../../mcp/McpHttpProxy.ts";
 import * as McpServerOAuth from "../../mcp/McpServerOAuth.ts";
@@ -249,7 +252,10 @@ export function makeAntigravityAcpAdapterFlavor(
               return {
                 ...server,
                 url: proxyUrl,
-                headers: [{ name: "Authorization", value: authorizationHeader }],
+                headers: [
+                  { name: "Authorization", value: authorizationHeader },
+                  { name: MCP_TOOL_EXPOSURE_HEADER, value: "deferred-proxy" },
+                ],
               };
             });
             return { servers: rewritten, replacedBaseNames };

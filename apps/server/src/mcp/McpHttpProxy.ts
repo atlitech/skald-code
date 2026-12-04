@@ -1,3 +1,4 @@
+// @effect-diagnostics globalJsonInEffect:off
 import {
   mcpServerVariableRecord,
   type ProviderInstanceId,
@@ -5,7 +6,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import type { McpProxiedHttpTarget } from "@t3tools/provider-core/server/mcpSession";
+import {
+  MCP_TOOL_EXPOSURE_HEADER,
+  parseMcpToolExposureMode,
+  type McpProxiedHttpTarget,
+} from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -23,10 +28,24 @@ import {
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import { MCP_HTTP_PROXY_PREFIX } from "../httpCors.ts";
+import {
+  buildDeferredProxyTools,
+  DEFERRED_PROXY_MAX_LIST_PAGES,
+  extractJsonRpcResponse,
+  jsonRpcErrorResponse,
+  jsonRpcSuccessResponse,
+  parseJsonRpcObject,
+  parseToolsListResult,
+  searchProxiedTools,
+  shouldDeferProxiedTools,
+  type ProxiedMcpTool,
+} from "./McpProxyToolExposure.ts";
 import * as McpServerOAuth from "./McpServerOAuth.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
 
 const UPSTREAM_REQUEST_TIMEOUT = Duration.minutes(5);
+const MAX_CACHED_CATALOGS = 256;
 const FORWARDED_REQUEST_HEADERS = [
   "accept",
   "content-type",
@@ -177,8 +196,64 @@ interface ProxyHandlerDeps {
   readonly notifier: Option.Option<McpHttpProxyAuthNotifier["Service"]>;
 }
 
-const makeProxyHandler = (deps: ProxyHandlerDeps) =>
-  Effect.fn("McpHttpProxy.handle")(function* () {
+type CachedProxyCatalog =
+  | { readonly deferred: false }
+  | { readonly deferred: true; readonly tools: ReadonlyArray<ProxiedMcpTool> };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function forwardedResponseHeaders(
+  headers: Record<string, string | undefined>,
+): Record<string, string> {
+  const responseHeaders: Record<string, string> = {};
+  for (const name of FORWARDED_RESPONSE_HEADERS) {
+    const value = headers[name];
+    if (value !== undefined) {
+      responseHeaders[name] = value;
+    }
+  }
+  return responseHeaders;
+}
+
+function sessionResponseHeaders(
+  headers: Record<string, string | undefined>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (headers["mcp-session-id"] !== undefined) {
+    result["mcp-session-id"] = headers["mcp-session-id"];
+  }
+  if (headers["mcp-protocol-version"] !== undefined) {
+    result["mcp-protocol-version"] = headers["mcp-protocol-version"];
+  }
+  return result;
+}
+
+function jsonRpcHttpResponse(
+  payload: Record<string, unknown>,
+  headers: Record<string, string | undefined> = {},
+): HttpServerResponse.HttpServerResponse {
+  return HttpServerResponse.text(JSON.stringify(payload), {
+    status: 200,
+    headers: {
+      ...sessionResponseHeaders(headers),
+      "content-type": "application/json",
+    },
+  });
+}
+
+const makeProxyHandler = (deps: ProxyHandlerDeps) => {
+  const catalogs = new Map<string, CachedProxyCatalog>();
+  const setCatalog = (key: string, entry: CachedProxyCatalog) => {
+    catalogs.delete(key);
+    catalogs.set(key, entry);
+    for (const oldest of catalogs.keys()) {
+      if (catalogs.size <= MAX_CACHED_CATALOGS) break;
+      catalogs.delete(oldest);
+    }
+  };
+
+  return Effect.fn("McpHttpProxy.handle")(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     if (request.headers.origin !== undefined) {
       return HttpServerResponse.text("Forbidden", { status: 403 });
@@ -229,92 +304,369 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) =>
       clientSecret: target.clientSecret,
     };
 
-    const executeUpstream = Effect.fn("McpHttpProxy.executeUpstream")(function* (
-      accessToken: string | undefined,
-    ) {
-      let outbound = HttpClientRequest.make(method as "GET" | "POST" | "DELETE")(upstreamUrl);
-      for (const [name, value] of Object.entries(target.headers)) {
-        if (name.toLowerCase() === "authorization") continue;
-        outbound = HttpClientRequest.setHeader(outbound, name, value);
-      }
-      for (const name of FORWARDED_REQUEST_HEADERS) {
-        const value = request.headers[name];
-        if (value !== undefined) {
+    const sendUpstream = Effect.fn("McpHttpProxy.sendUpstream")(function* (input: {
+      readonly method: "GET" | "POST" | "DELETE";
+      readonly bodyBytes?: Uint8Array | undefined;
+      readonly headerOverrides?: Readonly<Record<string, string | undefined>> | undefined;
+    }) {
+      const executeUpstream = Effect.fn("McpHttpProxy.executeUpstream")(function* (
+        accessToken: string | undefined,
+      ) {
+        let outbound = HttpClientRequest.make(input.method)(upstreamUrl);
+        for (const [name, value] of Object.entries(target.headers)) {
+          if (name.toLowerCase() === "authorization") continue;
           outbound = HttpClientRequest.setHeader(outbound, name, value);
         }
+        for (const name of FORWARDED_REQUEST_HEADERS) {
+          const value = request.headers[name];
+          if (value !== undefined) {
+            outbound = HttpClientRequest.setHeader(outbound, name, value);
+          }
+        }
+        if (input.headerOverrides !== undefined) {
+          for (const [name, value] of Object.entries(input.headerOverrides)) {
+            if (value !== undefined) {
+              outbound = HttpClientRequest.setHeader(outbound, name, value);
+            }
+          }
+        }
+        if (accessToken !== undefined) {
+          outbound = HttpClientRequest.setHeader(
+            outbound,
+            "authorization",
+            `Bearer ${accessToken}`,
+          );
+        }
+        if (input.bodyBytes !== undefined && input.bodyBytes.byteLength > 0) {
+          outbound = HttpClientRequest.setBody(
+            outbound,
+            HttpBody.uint8Array(
+              input.bodyBytes,
+              request.headers["content-type"] ?? "application/json",
+            ),
+          );
+        }
+        return yield* deps.httpClient
+          .execute(outbound)
+          .pipe(
+            Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+            Effect.timeout(UPSTREAM_REQUEST_TIMEOUT),
+          );
+      });
+
+      const initialToken = yield* deps.oauth.getAccessToken(oauthTarget);
+      let upstream = yield* executeUpstream(initialToken).pipe(Effect.orElseSucceed(() => null));
+
+      if (upstream === null) {
+        return {
+          _tag: "response" as const,
+          response: HttpServerResponse.text("Bad Gateway", { status: 502 }),
+        };
       }
-      if (accessToken !== undefined) {
-        outbound = HttpClientRequest.setHeader(outbound, "authorization", `Bearer ${accessToken}`);
+
+      if (upstream.status === 401 && initialToken !== undefined) {
+        const refreshedToken = yield* deps.oauth.getAccessToken(oauthTarget, {
+          forceRefresh: true,
+        });
+        if (refreshedToken !== undefined && refreshedToken !== initialToken) {
+          const retried = yield* executeUpstream(refreshedToken).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (retried !== null) {
+            upstream = retried;
+          }
+        }
       }
-      if (bodyBytes !== undefined && bodyBytes.byteLength > 0) {
-        outbound = HttpClientRequest.setBody(
-          outbound,
-          HttpBody.uint8Array(bodyBytes, request.headers["content-type"] ?? "application/json"),
-        );
+
+      if (upstream.status === 401) {
+        yield* deps.oauth.recordAuthChallenge(oauthTarget, upstream.headers["www-authenticate"]);
+        const noticeServerName = target.displayName ?? target.name;
+        if (Option.isSome(deps.notifier)) {
+          yield* deps.notifier.value
+            .notifyAuthRequired({
+              threadId: scope.thread.threadId,
+              providerInstanceId: scope.thread.providerInstanceId,
+              providerSessionId: scope.thread.providerSessionId,
+              serverName: noticeServerName,
+              url: target.url,
+            })
+            .pipe(Effect.ignore);
+        }
+        // Strip WWW-Authenticate so providers like Claude/Codex don't trigger a competing native OAuth flow.
+        return {
+          _tag: "response" as const,
+          response: HttpServerResponse.text(
+            `MCP server ${noticeServerName} requires sign-in in Skald Code.`,
+            {
+              status: 401,
+            },
+          ),
+        };
       }
-      return yield* deps.httpClient
-        .execute(outbound)
-        .pipe(
-          Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-          Effect.timeout(UPSTREAM_REQUEST_TIMEOUT),
-        );
+
+      return { _tag: "upstream" as const, upstream };
     });
 
-    const initialToken = yield* deps.oauth.getAccessToken(oauthTarget);
-    let upstream = yield* executeUpstream(initialToken).pipe(Effect.orElseSucceed(() => null));
+    const catalogKey = `${scope.thread.providerSessionId}\0${serverName}\0${target.url}`;
+    const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const rpcRequest = method === "POST" ? parseJsonRpcObject(bodyBytes) : undefined;
 
-    if (upstream === null) {
-      return HttpServerResponse.text("Bad Gateway", { status: 502 });
+    if (method === "DELETE" || rpcRequest?.method === "initialize") {
+      catalogs.delete(catalogKey);
     }
 
-    if (upstream.status === 401 && initialToken !== undefined) {
-      const refreshedToken = yield* deps.oauth.getAccessToken(oauthTarget, { forceRefresh: true });
-      if (refreshedToken !== undefined && refreshedToken !== initialToken) {
-        const retried = yield* executeUpstream(refreshedToken).pipe(
-          Effect.orElseSucceed(() => null),
+    const fetchAndCacheToolsList = Effect.fn("McpHttpProxy.fetchAndCacheToolsList")(function* (
+      requestId: unknown,
+      firstPageBody: Uint8Array,
+    ) {
+      const firstResult = yield* sendUpstream({ method: "POST", bodyBytes: firstPageBody });
+      if (firstResult._tag === "response") {
+        return { _tag: "early" as const, response: firstResult.response };
+      }
+      const firstUpstream = firstResult.upstream;
+      const firstHeaders = forwardedResponseHeaders(firstUpstream.headers);
+      const firstBytes = yield* firstUpstream.arrayBuffer.pipe(
+        Effect.map((buffer) => new Uint8Array(buffer)),
+        Effect.orElseSucceed(() => new Uint8Array(0)),
+      );
+      if (firstUpstream.status !== 200) {
+        return {
+          _tag: "passthrough" as const,
+          response: HttpServerResponse.uint8Array(firstBytes, {
+            status: firstUpstream.status,
+            headers: firstHeaders,
+          }),
+        };
+      }
+      const firstRpc = extractJsonRpcResponse(
+        firstBytes,
+        firstUpstream.headers["content-type"],
+        requestId,
+      );
+      const firstParsed = firstRpc === undefined ? undefined : parseToolsListResult(firstRpc);
+      if (firstParsed === undefined) {
+        return {
+          _tag: "passthrough" as const,
+          response: HttpServerResponse.uint8Array(firstBytes, {
+            status: firstUpstream.status,
+            headers: firstHeaders,
+          }),
+        };
+      }
+
+      const allTools: Array<ProxiedMcpTool> = [...firstParsed.tools];
+      let nextCursor = firstParsed.nextCursor;
+      let hadMultiplePages = false;
+      const seenCursors = new Set<string>();
+      const sessionId =
+        firstUpstream.headers["mcp-session-id"] ?? request.headers["mcp-session-id"];
+      const protocolVersion =
+        firstUpstream.headers["mcp-protocol-version"] ?? request.headers["mcp-protocol-version"];
+
+      for (
+        let page = 1;
+        nextCursor !== undefined && page < DEFERRED_PROXY_MAX_LIST_PAGES;
+        page += 1
+      ) {
+        if (seenCursors.has(nextCursor)) break;
+        seenCursors.add(nextCursor);
+        hadMultiplePages = true;
+        const pageRequestBody = new TextEncoder().encode(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: requestId,
+            method: "tools/list",
+            params: { cursor: nextCursor },
+          }),
         );
-        if (retried !== null) {
-          upstream = retried;
+        const pageResult = yield* sendUpstream({
+          method: "POST",
+          bodyBytes: pageRequestBody,
+          headerOverrides: {
+            "mcp-session-id": sessionId,
+            "mcp-protocol-version": protocolVersion,
+          },
+        });
+        if (pageResult._tag === "response") {
+          return { _tag: "early" as const, response: pageResult.response };
+        }
+        const pageUpstream = pageResult.upstream;
+        if (pageUpstream.status !== 200) break;
+        const pageBytes = yield* pageUpstream.arrayBuffer.pipe(
+          Effect.map((buffer) => new Uint8Array(buffer)),
+          Effect.orElseSucceed(() => new Uint8Array(0)),
+        );
+        const pageRpc = extractJsonRpcResponse(
+          pageBytes,
+          pageUpstream.headers["content-type"],
+          requestId,
+        );
+        const pageParsed = pageRpc === undefined ? undefined : parseToolsListResult(pageRpc);
+        if (pageParsed === undefined) break;
+        allTools.push(...pageParsed.tools);
+        nextCursor = pageParsed.nextCursor;
+      }
+
+      const deferred = shouldDeferProxiedTools(allTools);
+      setCatalog(catalogKey, deferred ? { deferred: true, tools: allTools } : { deferred: false });
+      return {
+        _tag: "loaded" as const,
+        deferred,
+        tools: allTools,
+        hadMultiplePages,
+        firstBytes,
+        firstStatus: firstUpstream.status,
+        firstHeaders,
+      };
+    });
+
+    if (
+      toolExposure === "deferred-proxy" &&
+      rpcRequest !== undefined &&
+      rpcRequest.id !== undefined
+    ) {
+      if (
+        rpcRequest.method === "tools/list" &&
+        !(
+          isRecord(rpcRequest.params) &&
+          typeof rpcRequest.params.cursor === "string" &&
+          rpcRequest.params.cursor.length > 0
+        ) &&
+        bodyBytes !== undefined
+      ) {
+        const listed = yield* fetchAndCacheToolsList(rpcRequest.id, bodyBytes);
+        if (listed._tag === "early" || listed._tag === "passthrough") {
+          return listed.response;
+        }
+        if (!listed.deferred) {
+          if (!listed.hadMultiplePages) {
+            return HttpServerResponse.uint8Array(listed.firstBytes, {
+              status: listed.firstStatus,
+              headers: listed.firstHeaders,
+            });
+          }
+          return jsonRpcHttpResponse(
+            jsonRpcSuccessResponse(rpcRequest.id, { tools: listed.tools }),
+            listed.firstHeaders,
+          );
+        }
+        const virtualTools = buildDeferredProxyTools(
+          target.displayName ?? target.name,
+          listed.tools,
+        );
+        return jsonRpcHttpResponse(
+          jsonRpcSuccessResponse(rpcRequest.id, { tools: virtualTools }),
+          listed.firstHeaders,
+        );
+      }
+
+      if (
+        rpcRequest.method === "tools/call" &&
+        isRecord(rpcRequest.params) &&
+        (rpcRequest.params.name === TOOL_SEARCH || rpcRequest.params.name === TOOL_CALL)
+      ) {
+        let cached = catalogs.get(catalogKey);
+        if (cached === undefined) {
+          const lazyListBody = new TextEncoder().encode(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: "proxy-tools-list",
+              method: "tools/list",
+              params: {},
+            }),
+          );
+          const listed = yield* fetchAndCacheToolsList("proxy-tools-list", lazyListBody);
+          if (listed._tag === "early") {
+            return listed.response;
+          }
+          cached = catalogs.get(catalogKey);
+        }
+
+        if (cached?.deferred === true) {
+          const sessionHeaders: Record<string, string> = {};
+          if (request.headers["mcp-session-id"] !== undefined) {
+            sessionHeaders["mcp-session-id"] = request.headers["mcp-session-id"];
+          }
+          if (request.headers["mcp-protocol-version"] !== undefined) {
+            sessionHeaders["mcp-protocol-version"] = request.headers["mcp-protocol-version"];
+          }
+
+          if (rpcRequest.params.name === TOOL_SEARCH) {
+            const args = isRecord(rpcRequest.params.arguments)
+              ? rpcRequest.params.arguments
+              : undefined;
+            const query = typeof args?.query === "string" ? args.query : "";
+            const searchResult = searchProxiedTools(cached.tools, query);
+            return jsonRpcHttpResponse(
+              jsonRpcSuccessResponse(rpcRequest.id, {
+                content: [{ type: "text", text: JSON.stringify(searchResult) }],
+              }),
+              sessionHeaders,
+            );
+          }
+
+          const args = isRecord(rpcRequest.params.arguments)
+            ? rpcRequest.params.arguments
+            : undefined;
+          const targetName = typeof args?.name === "string" ? args.name.trim() : "";
+          if (targetName.length === 0) {
+            return jsonRpcHttpResponse(
+              jsonRpcErrorResponse(rpcRequest.id, -32602, "name is required."),
+              sessionHeaders,
+            );
+          }
+          if (targetName === TOOL_CALL || targetName === TOOL_SEARCH) {
+            return jsonRpcHttpResponse(
+              jsonRpcErrorResponse(
+                rpcRequest.id,
+                -32602,
+                `Cannot invoke '${targetName}' via ${TOOL_CALL}.`,
+              ),
+              sessionHeaders,
+            );
+          }
+          const rawTargetArgs = args?.arguments;
+          if (rawTargetArgs !== undefined && !isRecord(rawTargetArgs)) {
+            return jsonRpcHttpResponse(
+              jsonRpcErrorResponse(rpcRequest.id, -32602, "arguments must be a JSON object."),
+              sessionHeaders,
+            );
+          }
+          const rewrittenBody = new TextEncoder().encode(
+            JSON.stringify({
+              ...rpcRequest,
+              params: {
+                ...rpcRequest.params,
+                name: targetName,
+                arguments: rawTargetArgs ?? {},
+              },
+            }),
+          );
+          const forwarded = yield* sendUpstream({ method: "POST", bodyBytes: rewrittenBody });
+          if (forwarded._tag === "response") {
+            return forwarded.response;
+          }
+          return HttpServerResponse.stream(forwarded.upstream.stream, {
+            status: forwarded.upstream.status,
+            headers: forwardedResponseHeaders(forwarded.upstream.headers),
+          });
         }
       }
     }
 
-    if (upstream.status === 401) {
-      yield* deps.oauth.recordAuthChallenge(oauthTarget, upstream.headers["www-authenticate"]);
-      const noticeServerName = target.displayName ?? target.name;
-      if (Option.isSome(deps.notifier)) {
-        yield* deps.notifier.value
-          .notifyAuthRequired({
-            threadId: scope.thread.threadId,
-            providerInstanceId: scope.thread.providerInstanceId,
-            providerSessionId: scope.thread.providerSessionId,
-            serverName: noticeServerName,
-            url: target.url,
-          })
-          .pipe(Effect.ignore);
-      }
-      // Strip WWW-Authenticate so providers like Claude/Codex don't trigger a competing native OAuth flow.
-      return HttpServerResponse.text(
-        `MCP server ${noticeServerName} requires sign-in in Skald Code.`,
-        {
-          status: 401,
-        },
-      );
+    const result = yield* sendUpstream({
+      method: method as "GET" | "POST" | "DELETE",
+      bodyBytes,
+    });
+    if (result._tag === "response") {
+      return result.response;
     }
-
-    const responseHeaders: Record<string, string> = {};
-    for (const name of FORWARDED_RESPONSE_HEADERS) {
-      const value = upstream.headers[name];
-      if (value !== undefined) {
-        responseHeaders[name] = value;
-      }
-    }
-
-    return HttpServerResponse.stream(upstream.stream, {
-      status: upstream.status,
-      headers: responseHeaders,
+    return HttpServerResponse.stream(result.upstream.stream, {
+      status: result.upstream.status,
+      headers: forwardedResponseHeaders(result.upstream.headers),
     });
   });
+};
 
 const routeLayerWithHttpClient = Layer.unwrap(
   Effect.gen(function* () {
