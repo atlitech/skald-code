@@ -363,6 +363,106 @@ export function searchProxiedTools(
   return makePayload();
 }
 
+const MCP_HEADER_BASE64_PREFIX = "=?base64?";
+const MCP_HEADER_BASE64_SUFFIX = "?=";
+const MCP_HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const MCP_HEADER_PARAM_TYPES = new Set(["string", "integer", "boolean"]);
+const SCHEMA_KEYWORDS = new Set([
+  "additionalProperties",
+  "unevaluatedProperties",
+  "propertyNames",
+  "items",
+  "additionalItems",
+  "unevaluatedItems",
+  "contains",
+  "not",
+  "if",
+  "then",
+  "else",
+  "contentSchema",
+]);
+const SCHEMA_MAP_KEYWORDS = new Set([
+  "properties",
+  "patternProperties",
+  "$defs",
+  "definitions",
+  "dependentSchemas",
+  "dependencies",
+]);
+const SCHEMA_ARRAY_KEYWORDS = new Set(["allOf", "anyOf", "oneOf", "prefixItems", "items"]);
+
+// MCP 2026-07-28 Base64-wraps values that aren't plain trimmed visible ASCII or resemble the sentinel.
+export function encodeMcpHeaderValue(value: string): string {
+  if (
+    /^[\x20-\x7e]*$/.test(value) &&
+    value.trim() === value &&
+    !(value.startsWith(MCP_HEADER_BASE64_PREFIX) && value.endsWith(MCP_HEADER_BASE64_SUFFIX))
+  ) {
+    return value;
+  }
+  return `${MCP_HEADER_BASE64_PREFIX}${Buffer.from(value, "utf8").toString("base64")}${MCP_HEADER_BASE64_SUFFIX}`;
+}
+
+export function extractMcpParamHeaders(
+  inputSchema: unknown,
+  args: Record<string, unknown>,
+): Record<string, string> {
+  const parameters: Array<{
+    readonly path: ReadonlyArray<string>;
+    readonly header: string;
+    readonly type: string;
+  }> = [];
+  const names = new Set<string>();
+
+  const visit = (schema: unknown, path: ReadonlyArray<string> | undefined): boolean => {
+    if (!isRecord(schema)) return true;
+    const rawName = schema["x-mcp-header"];
+    if (rawName !== undefined) {
+      if (
+        path === undefined ||
+        path.length === 0 ||
+        typeof rawName !== "string" ||
+        !MCP_HEADER_TOKEN.test(rawName) ||
+        names.has(rawName.toLowerCase()) ||
+        typeof schema.type !== "string" ||
+        !MCP_HEADER_PARAM_TYPES.has(schema.type)
+      ) {
+        return false;
+      }
+      const normalized = rawName.toLowerCase();
+      names.add(normalized);
+      parameters.push({ path, header: `mcp-param-${normalized}`, type: schema.type });
+    }
+    return Object.entries(schema).every(([keyword, value]) => {
+      if (SCHEMA_MAP_KEYWORDS.has(keyword) && isRecord(value)) {
+        return Object.entries(value).every(([key, child]) =>
+          visit(child, keyword === "properties" && path !== undefined ? [...path, key] : undefined),
+        );
+      }
+      if (Array.isArray(value)) {
+        return (
+          !SCHEMA_ARRAY_KEYWORDS.has(keyword) || value.every((child) => visit(child, undefined))
+        );
+      }
+      return !SCHEMA_KEYWORDS.has(keyword) || visit(value, undefined);
+    });
+  };
+
+  if (!visit(inputSchema, [])) return {};
+
+  const headers: Record<string, string> = {};
+  for (const { header, path, type } of parameters) {
+    let value: unknown = args;
+    for (const key of path) {
+      value = isRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+    }
+    if (value === undefined || value === null) continue;
+    if (type === "integer" ? !Number.isSafeInteger(value) : typeof value !== type) continue;
+    headers[header] = encodeMcpHeaderValue(String(value));
+  }
+  return headers;
+}
+
 export function jsonRpcSuccessResponse(id: unknown, result: unknown): Record<string, unknown> {
   return {
     jsonrpc: "2.0",

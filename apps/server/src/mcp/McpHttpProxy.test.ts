@@ -526,7 +526,16 @@ describe("McpHttpProxy", () => {
             description: "Respond to a review finding thread.",
             inputSchema: {
               type: "object",
-              properties: { findingId: { type: "string" }, message: { type: "string" } },
+              properties: {
+                findingId: { type: "string", "x-mcp-header": "Finding-Id" },
+                message: { type: "string" },
+                context: {
+                  type: "object",
+                  properties: {
+                    region: { type: "string", "x-mcp-header": "Region" },
+                  },
+                },
+              },
               required: ["findingId", "message"],
             },
           },
@@ -606,12 +615,73 @@ describe("McpHttpProxy", () => {
                 ),
               );
             }
+            if (rpc.method === "server/discover") {
+              return Effect.succeed(
+                jsonResponse({
+                  jsonrpc: "2.0",
+                  id: rpc.id,
+                  result: {
+                    resultType: "complete",
+                    ttlMs: 60_000,
+                    cacheScope: "private",
+                    supportedVersions: ["2026-07-28"],
+                    capabilities: { tools: {} },
+                  },
+                }),
+              );
+            }
             if (rpc.method === "tools/list") {
+              const mcpMethod = headers.get("mcp-method");
+              if (mcpMethod !== null && mcpMethod !== "tools/list") {
+                return Effect.succeed(
+                  new Response(
+                    `Header mismatch: Mcp-Method header value '${mcpMethod}' does not match body value 'tools/list'.`,
+                    { status: 400 },
+                  ),
+                );
+              }
+              if (headers.get("mcp-name") !== null || headers.get("mcp-param-stale") !== null) {
+                return Effect.succeed(
+                  new Response("Unexpected tools/call routing header on tools/list.", {
+                    status: 400,
+                  }),
+                );
+              }
+              const is2026 = headers.get("mcp-protocol-version") === "2026-07-28";
+              const meta =
+                typeof rpc.params?._meta === "object" && rpc.params._meta !== null
+                  ? (rpc.params._meta as Record<string, unknown>)
+                  : undefined;
+              if (
+                is2026 &&
+                (meta?.["io.modelcontextprotocol/protocolVersion"] !== "2026-07-28" ||
+                  "progressToken" in meta)
+              ) {
+                return Effect.succeed(
+                  new Response("Missing or invalid MCP 2026-07-28 _meta on tools/list.", {
+                    status: 400,
+                  }),
+                );
+              }
+              const envelope2026 = is2026
+                ? {
+                    resultType: "complete",
+                    ttlMs: 60_000,
+                    cacheScope: "private",
+                    _meta: {
+                      "io.modelcontextprotocol/serverInfo": { name: "skald", version: "1.0.0" },
+                    },
+                  }
+                : {};
               listRequestCount += 1;
               if (rpc.params?.cursor === "page-2") {
                 return Effect.succeed(
                   sseResponse(
-                    { jsonrpc: "2.0", id: rpc.id, result: { tools: page2Tools } },
+                    {
+                      jsonrpc: "2.0",
+                      id: rpc.id,
+                      result: { ...envelope2026, tools: page2Tools },
+                    },
                     "skald-sess-1",
                   ),
                 );
@@ -621,13 +691,22 @@ describe("McpHttpProxy", () => {
                   {
                     jsonrpc: "2.0",
                     id: rpc.id,
-                    result: { tools: page1Tools, nextCursor: "page-2" },
+                    result: { ...envelope2026, tools: page1Tools, nextCursor: "page-2" },
                   },
                   "skald-sess-1",
                 ),
               );
             }
             if (rpc.method === "tools/call") {
+              const mcpName = headers.get("mcp-name");
+              if (mcpName !== null && mcpName !== rpc.params?.name) {
+                return Effect.succeed(
+                  new Response(
+                    `Header mismatch: Mcp-Name header value '${mcpName}' does not match body value '${String(rpc.params?.name)}'.`,
+                    { status: 400 },
+                  ),
+                );
+              }
               upstreamForwardedCalls.push(rpc);
               return Effect.succeed(
                 jsonResponse({
@@ -641,6 +720,11 @@ describe("McpHttpProxy", () => {
                           called: rpc.params?.name,
                           args: rpc.params?.arguments,
                           meta: rpc.params?._meta,
+                          mcpMethod: headers.get("mcp-method"),
+                          mcpName,
+                          mcpParamFindingId: headers.get("mcp-param-finding-id"),
+                          mcpParamRegion: headers.get("mcp-param-region"),
+                          mcpParamStale: headers.get("mcp-param-stale"),
                         }),
                       },
                     ],
@@ -813,7 +897,7 @@ describe("McpHttpProxy", () => {
               };
               assert.equal(parsedPage2.tools[0]?.name, "finding_respond");
 
-              // tool_call unwraps to the real upstream tool name, arguments, and _meta.
+              // tool_call unwraps to the real upstream tool name, arguments, _meta, and MCP 2026 headers.
               const delegatedCall = yield* postMcp(
                 "skald_skald",
                 {
@@ -824,13 +908,24 @@ describe("McpHttpProxy", () => {
                     name: "tool_call",
                     arguments: {
                       name: "finding_respond",
-                      arguments: { findingId: "f-1", message: "Fixed" },
+                      arguments: {
+                        findingId: "f-1",
+                        message: "Fixed",
+                        context: { region: "eu-west\u00e9" },
+                      },
                       toolSummary: "Respond to finding",
                     },
                     _meta: { progressToken: "prog-7" },
                   },
                 },
-                { "t3-tool-exposure": "deferred-proxy", "mcp-session-id": "skald-sess-1" },
+                {
+                  "t3-tool-exposure": "deferred-proxy",
+                  "mcp-session-id": "skald-sess-1",
+                  "mcp-protocol-version": "2026-07-28",
+                  "mcp-method": "tools/call",
+                  "mcp-name": "tool_call",
+                  "mcp-param-stale": "drop-me",
+                },
               );
               assert.equal(delegatedCall.status, 200);
               const delegatedRpc = (yield* Effect.promise(() => delegatedCall.json())) as {
@@ -838,10 +933,51 @@ describe("McpHttpProxy", () => {
               };
               assert.deepEqual(JSON.parse(delegatedRpc.result.content[0]!.text), {
                 called: "finding_respond",
-                args: { findingId: "f-1", message: "Fixed" },
+                args: {
+                  findingId: "f-1",
+                  message: "Fixed",
+                  context: { region: "eu-west\u00e9" },
+                },
                 meta: { progressToken: "prog-7" },
+                mcpMethod: "tools/call",
+                mcpName: "finding_respond",
+                mcpParamFindingId: "f-1",
+                mcpParamRegion: `=?base64?${Buffer.from("eu-west\u00e9", "utf8").toString("base64")}?=`,
+                mcpParamStale: null,
               });
               assert.equal(upstreamForwardedCalls.length, 1);
+
+              // Without MCP 2026 routing headers (older clients), tool_call does not synthesize them.
+              const legacyCall = yield* postMcp(
+                "skald_skald",
+                {
+                  jsonrpc: "2.0",
+                  id: 71,
+                  method: "tools/call",
+                  params: {
+                    name: "tool_call",
+                    arguments: {
+                      name: "finding_respond",
+                      arguments: { findingId: "f-2", message: "Legacy" },
+                    },
+                  },
+                },
+                { "t3-tool-exposure": "deferred-proxy", "mcp-session-id": "skald-sess-1" },
+              );
+              assert.equal(legacyCall.status, 200);
+              const legacyRpc = (yield* Effect.promise(() => legacyCall.json())) as {
+                result: { content: Array<{ text: string }> };
+              };
+              assert.deepEqual(JSON.parse(legacyRpc.result.content[0]!.text), {
+                called: "finding_respond",
+                args: { findingId: "f-2", message: "Legacy" },
+                mcpMethod: null,
+                mcpName: null,
+                mcpParamFindingId: null,
+                mcpParamRegion: null,
+                mcpParamStale: null,
+              });
+              assert.equal(upstreamForwardedCalls.length, 2);
 
               // Invalid tool_call payloads return JSON-RPC -32602 without calling upstream.
               const recursiveCall = yield* postMcp(
@@ -858,9 +994,10 @@ describe("McpHttpProxy", () => {
                 error?: { code: number };
               };
               assert.equal(recursiveRpc.error?.code, -32602);
-              assert.equal(upstreamForwardedCalls.length, 1);
+              assert.equal(upstreamForwardedCalls.length, 2);
 
-              // initialize invalidates the cache, and a subsequent tool_search lazily reloads tools/list.
+              // initialize invalidates the cache, and a subsequent tool_search lazily reloads tools/list
+              // with tools/list routing headers (not the incoming tools/call headers) and MCP 2026 _meta.
               const countBeforeInit = listRequestCount;
               const reinit = yield* postMcp(
                 "skald_skald",
@@ -874,12 +1011,127 @@ describe("McpHttpProxy", () => {
                   jsonrpc: "2.0",
                   id: 10,
                   method: "tools/call",
-                  params: { name: "tool_search", arguments: { query: "finding_respond" } },
+                  params: {
+                    name: "tool_search",
+                    arguments: { query: "finding_respond" },
+                    _meta: {
+                      progressToken: "prog-10",
+                      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                      "io.modelcontextprotocol/clientCapabilities": {},
+                    },
+                  },
                 },
-                { "t3-tool-exposure": "deferred-proxy", "mcp-session-id": "skald-sess-1" },
+                {
+                  "t3-tool-exposure": "deferred-proxy",
+                  "mcp-session-id": "skald-sess-1",
+                  "mcp-protocol-version": "2026-07-28",
+                  "mcp-method": "tools/call",
+                  "mcp-name": "tool_search",
+                  "mcp-param-stale": "drop-me",
+                },
               );
               assert.equal(lazySearch.status, 200);
+              const lazySearchRpc = (yield* Effect.promise(() => lazySearch.json())) as {
+                result: { resultType?: string; content: Array<{ text: string }> };
+              };
+              assert.equal(lazySearchRpc.result.resultType, "complete");
+              const parsedLazy = JSON.parse(lazySearchRpc.result.content[0]!.text) as {
+                tools: Array<{ name: string }>;
+              };
+              assert.equal(parsedLazy.tools[0]?.name, "finding_respond");
               assert.isAbove(listRequestCount, countBeforeInit);
+
+              // server/discover invalidates the cache, and a 2026-07-28 paginated tools/list preserves
+              // params._meta across pages and keeps the 2026-07-28 result envelope without nextCursor.
+              const countBeforeDiscover = listRequestCount;
+              const discover = yield* postMcp(
+                "skald_skald",
+                {
+                  jsonrpc: "2.0",
+                  id: 11,
+                  method: "server/discover",
+                  params: {
+                    _meta: {
+                      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                      "io.modelcontextprotocol/clientCapabilities": {},
+                    },
+                  },
+                },
+                {
+                  "t3-tool-exposure": "deferred-proxy",
+                  "mcp-protocol-version": "2026-07-28",
+                  "mcp-method": "server/discover",
+                },
+              );
+              assert.equal(discover.status, 200);
+              const postDiscoverSearch = yield* postMcp(
+                "skald_skald",
+                {
+                  jsonrpc: "2.0",
+                  id: 111,
+                  method: "tools/call",
+                  params: {
+                    name: "tool_search",
+                    arguments: { query: "finding_respond" },
+                    _meta: {
+                      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                      "io.modelcontextprotocol/clientCapabilities": {},
+                    },
+                  },
+                },
+                {
+                  "t3-tool-exposure": "deferred-proxy",
+                  "mcp-protocol-version": "2026-07-28",
+                  "mcp-method": "tools/call",
+                  "mcp-name": "tool_search",
+                },
+              );
+              assert.equal(postDiscoverSearch.status, 200);
+              assert.equal(listRequestCount, countBeforeDiscover + 2);
+              const countBeforeList2026 = listRequestCount;
+              const list2026 = yield* postMcp(
+                "skald_skald",
+                {
+                  jsonrpc: "2.0",
+                  id: 12,
+                  method: "tools/list",
+                  params: {
+                    _meta: {
+                      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                      "io.modelcontextprotocol/clientCapabilities": {},
+                    },
+                  },
+                },
+                {
+                  "t3-tool-exposure": "deferred-proxy",
+                  "mcp-protocol-version": "2026-07-28",
+                  "mcp-method": "tools/list",
+                },
+              );
+              assert.equal(list2026.status, 200);
+              const list2026Body = (yield* Effect.promise(() => list2026.json())) as {
+                result: {
+                  resultType?: string;
+                  ttlMs?: number;
+                  cacheScope?: string;
+                  nextCursor?: string;
+                  _meta?: Record<string, unknown>;
+                  tools: Array<{ name: string }>;
+                };
+              };
+              assert.equal(list2026Body.result.resultType, "complete");
+              assert.equal(list2026Body.result.ttlMs, 60_000);
+              assert.equal(list2026Body.result.cacheScope, "private");
+              assert.isUndefined(list2026Body.result.nextCursor);
+              assert.deepEqual(list2026Body.result._meta, {
+                "io.modelcontextprotocol/serverInfo": { name: "skald", version: "1.0.0" },
+              });
+              assert.deepEqual(
+                list2026Body.result.tools.map((tool) => tool.name),
+                ["tool_search", "tool_call"],
+              );
+              // Both page 1 and page 2 succeeded with MCP 2026-07-28 _meta preserved.
+              assert.equal(listRequestCount, countBeforeList2026 + 2);
 
               // t3-tool-exposure is never leaked to upstream servers.
               assert.isTrue(upstreamSeenExposureHeaders.every((header) => header === null));
