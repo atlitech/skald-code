@@ -279,21 +279,25 @@ const makeProxyHandler = (deps: ProxyHandlerDeps) =>
 
     if (upstream.status === 401) {
       yield* deps.oauth.recordAuthChallenge(oauthTarget, upstream.headers["www-authenticate"]);
+      const noticeServerName = target.displayName ?? target.name;
       if (Option.isSome(deps.notifier)) {
         yield* deps.notifier.value
           .notifyAuthRequired({
             threadId: scope.thread.threadId,
             providerInstanceId: scope.thread.providerInstanceId,
             providerSessionId: scope.thread.providerSessionId,
-            serverName: target.name,
+            serverName: noticeServerName,
             url: target.url,
           })
           .pipe(Effect.ignore);
       }
       // Strip WWW-Authenticate so providers like Claude/Codex don't trigger a competing native OAuth flow.
-      return HttpServerResponse.text(`MCP server ${target.name} requires sign-in in Skald Code.`, {
-        status: 401,
-      });
+      return HttpServerResponse.text(
+        `MCP server ${noticeServerName} requires sign-in in Skald Code.`,
+        {
+          status: 401,
+        },
+      );
     }
 
     const responseHeaders: Record<string, string> = {};

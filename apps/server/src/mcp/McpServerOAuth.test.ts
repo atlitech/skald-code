@@ -399,4 +399,119 @@ describe("McpServerOAuth", () => {
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  it.effect(
+    "uses client ID metadata document (CIMD) when advertised without DCR and keeps loopback callback for foreign origins",
+    () =>
+      Effect.gen(function* () {
+        let capturedTokenParams = "";
+        const cimdHandler = ({ method, url, body }: MockHandlerContext) => {
+          if (method === "GET" && url.includes("/.well-known/oauth-protected-resource")) {
+            return Effect.succeed(
+              jsonResponse({
+                resource: MCP_URL,
+                authorization_servers: [AUTH_ORIGIN],
+                scopes_supported: ["skald-mcp"],
+              }),
+            );
+          }
+          if (method === "GET" && url === `${AUTH_ORIGIN}/.well-known/oauth-authorization-server`) {
+            return Effect.succeed(
+              jsonResponse({
+                issuer: AUTH_ORIGIN,
+                authorization_endpoint: `${AUTH_ORIGIN}/authorize`,
+                token_endpoint: `${AUTH_ORIGIN}/token`,
+                client_id_metadata_document_supported: true,
+              }),
+            );
+          }
+          if (method === "POST" && url === `${AUTH_ORIGIN}/token`) {
+            capturedTokenParams = body;
+            return Effect.succeed(
+              jsonResponse({
+                access_token: "cimd-access-token",
+                refresh_token: "cimd-refresh-token",
+                expires_in: 3600,
+              }),
+            );
+          }
+          return Effect.succeed(new Response("Not found", { status: 404 }));
+        };
+
+        // Default hosted CIMD: loopback callback auto-completes, foreign HTTPS origin falls back to loopback paste flow.
+        yield* Effect.gen(function* () {
+          const oauth = yield* McpServerOAuth.McpServerOAuth;
+          const target = { serverName: "skald", url: MCP_URL };
+
+          const remote = yield* oauth.start({
+            target,
+            callbackOrigin: "https://mac.tail123.ts.net",
+          });
+          assert.isFalse(remote.autoCallback);
+          const remoteAuth = new URL(remote.authorizationUrl!);
+          assert.equal(
+            remoteAuth.searchParams.get("client_id"),
+            McpServerOAuth.DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL,
+          );
+          assert.equal(
+            remoteAuth.searchParams.get("redirect_uri"),
+            "http://127.0.0.1:4321/oauth/mcp-client/callback",
+          );
+
+          const local = yield* oauth.start({
+            target,
+            callbackOrigin: "http://127.0.0.1:4321",
+          });
+          assert.isTrue(local.autoCallback);
+          const localAuth = new URL(local.authorizationUrl!);
+          assert.equal(
+            localAuth.searchParams.get("client_id"),
+            McpServerOAuth.DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL,
+          );
+          assert.equal(
+            localAuth.searchParams.get("redirect_uri"),
+            "http://127.0.0.1:4321/oauth/mcp-client/callback",
+          );
+
+          const finished = yield* oauth.completeFromHttpCallback({
+            state: local.flowId!,
+            code: "cimd-code-1",
+            error: undefined,
+            errorDescription: undefined,
+          });
+          assert.isTrue(finished.ok);
+          const tokenParams = new URLSearchParams(capturedTokenParams);
+          assert.equal(
+            tokenParams.get("client_id"),
+            McpServerOAuth.DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL,
+          );
+          assert.equal(yield* oauth.getAccessToken(target), "cimd-access-token");
+        }).pipe(Effect.provide(makeLayer(cimdHandler)));
+
+        // Self-hosted HTTPS CIMD allows automatic callback on its matching origin.
+        yield* Effect.gen(function* () {
+          const oauth = yield* McpServerOAuth.McpServerOAuth;
+          const started = yield* oauth.start({
+            target: { serverName: "skald", url: MCP_URL },
+            callbackOrigin: "https://skald.example.com",
+          });
+          assert.isTrue(started.autoCallback);
+          const authUrl = new URL(started.authorizationUrl!);
+          assert.equal(
+            authUrl.searchParams.get("client_id"),
+            "https://skald.example.com/oauth/mcp-client/metadata.json",
+          );
+          assert.equal(
+            authUrl.searchParams.get("redirect_uri"),
+            "https://skald.example.com/oauth/mcp-client/callback",
+          );
+        }).pipe(
+          Effect.provide(
+            makeLayer(cimdHandler, {
+              clientMetadataUrl: "https://skald.example.com/oauth/mcp-client/metadata.json",
+            }),
+          ),
+        );
+      }),
+  );
 });

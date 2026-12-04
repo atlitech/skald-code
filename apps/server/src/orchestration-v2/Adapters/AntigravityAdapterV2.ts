@@ -18,6 +18,7 @@ import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import type { McpProxiedHttpTarget } from "@t3tools/provider-core/server/mcpSession";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as McpHttpProxy from "../../mcp/McpHttpProxy.ts";
 import * as McpServerOAuth from "../../mcp/McpServerOAuth.ts";
@@ -182,10 +183,21 @@ export function makeAntigravityAcpAdapterFlavor(
           Effect.map((servers) => {
             const registerProxyTarget = input.registerProxyTarget;
             const authorizationHeader = input.mcpAuthorizationHeader;
+            const replacedBaseNames = new Set<string>();
             if (registerProxyTarget === undefined || authorizationHeader === undefined) {
-              return servers;
+              return { servers, replacedBaseNames };
             }
-            return servers.map((server) => {
+            const configuredByUrl = new Map<string, McpProxiedHttpTarget>();
+            if (input.proxyTargets !== undefined) {
+              for (const target of input.proxyTargets.values()) {
+                if (target.displayName !== undefined) continue;
+                const canonical = McpServerOAuth.tryCanonicalMcpServerUrl(target.url);
+                if (canonical !== undefined && !configuredByUrl.has(canonical)) {
+                  configuredByUrl.set(canonical, target);
+                }
+              }
+            }
+            const rewritten = servers.map((server) => {
               if (!("type" in server) || server.type !== "http") return server;
               const serverName = typeof server.name === "string" ? server.name : undefined;
               const serverUrl = typeof server.url === "string" ? server.url : undefined;
@@ -209,31 +221,56 @@ export function makeAntigravityAcpAdapterFlavor(
               for (const header of rawHeaders) {
                 headers[header.name] = header.value;
               }
-              const proxyUrl = registerProxyTarget({
-                name: serverName,
-                url: serverUrl,
-                headers,
-              });
+              const canonical = McpServerOAuth.tryCanonicalMcpServerUrl(serverUrl);
+              const matchedConfigured =
+                canonical === undefined ? undefined : configuredByUrl.get(canonical);
+              if (matchedConfigured !== undefined && matchedConfigured.name === serverName) {
+                return server;
+              }
+              if (matchedConfigured !== undefined) {
+                replacedBaseNames.add(matchedConfigured.name);
+              }
+              const proxyUrl = registerProxyTarget(
+                matchedConfigured === undefined
+                  ? {
+                      name: serverName,
+                      url: serverUrl,
+                      headers,
+                    }
+                  : {
+                      name: serverName,
+                      url: matchedConfigured.url,
+                      headers: { ...headers, ...matchedConfigured.headers },
+                      clientId: matchedConfigured.clientId,
+                      clientSecret: matchedConfigured.clientSecret,
+                      displayName: matchedConfigured.name,
+                    },
+              );
               return {
                 ...server,
                 url: proxyUrl,
                 headers: [{ name: "Authorization", value: authorizationHeader }],
               };
             });
+            return { servers: rewritten, replacedBaseNames };
           }),
         );
       const mergeActivationMcp = Effect.fnUntraced(function* (
         activationOptions: AcpSessionRuntime.AcpSessionActivationOptions | undefined,
       ): Effect.fn.Return<AcpSessionRuntime.AcpSessionActivationOptions | undefined> {
         if (activationOptions === undefined) return undefined;
-        const pluginServers = yield* discoverWorkspacePluginMcp();
+        const { servers: pluginServers, replacedBaseNames } = yield* discoverWorkspacePluginMcp();
         if (pluginServers.length === 0) return activationOptions;
         return {
           ...activationOptions,
           ...(activationOptions.mcpServers === undefined
             ? {}
             : {
-                mcpServers: mergeAntigravityMcpServers(activationOptions.mcpServers, pluginServers),
+                mcpServers: mergeAntigravityMcpServers(
+                  activationOptions.mcpServers,
+                  pluginServers,
+                  replacedBaseNames,
+                ),
               }),
           ...(activationOptions.acpMcpServers === undefined
             ? {}
@@ -241,6 +278,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 acpMcpServers: mergeAntigravityMcpServers(
                   activationOptions.acpMcpServers,
                   pluginServers,
+                  replacedBaseNames,
                 ),
               }),
           ...(activationOptions.httpMcpServers === undefined
@@ -249,23 +287,30 @@ export function makeAntigravityAcpAdapterFlavor(
                 httpMcpServers: mergeAntigravityMcpServers(
                   activationOptions.httpMcpServers,
                   pluginServers,
+                  replacedBaseNames,
                 ),
               }),
         };
       });
-      const workspacePluginMcpServers = yield* discoverWorkspacePluginMcp();
+      const { servers: workspacePluginMcpServers, replacedBaseNames } =
+        yield* discoverWorkspacePluginMcp();
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
-            mcpServers: mergeAntigravityMcpServers(input.mcpServers, workspacePluginMcpServers),
+            mcpServers: mergeAntigravityMcpServers(
+              input.mcpServers,
+              workspacePluginMcpServers,
+              replacedBaseNames,
+            ),
             ...(input.acpMcpServers === undefined
               ? {}
               : {
                   acpMcpServers: mergeAntigravityMcpServers(
                     input.acpMcpServers,
                     workspacePluginMcpServers,
+                    replacedBaseNames,
                   ),
                 }),
             ...(input.httpMcpServers === undefined
@@ -274,6 +319,7 @@ export function makeAntigravityAcpAdapterFlavor(
                   httpMcpServers: mergeAntigravityMcpServers(
                     input.httpMcpServers,
                     workspacePluginMcpServers,
+                    replacedBaseNames,
                   ),
                 }),
             clientFileReads: true,

@@ -406,11 +406,18 @@ export const layerAuthNotifier = Layer.effect(
     if (Option.isSome(oauth)) {
       yield* Effect.acquireRelease(
         Effect.sync(() =>
-          oauth.value.onSignedIn(({ serverName }) =>
+          oauth.value.onSignedIn(({ serverName, url }) =>
             Effect.sync(() => {
-              const suffix = `:${serverName}`;
+              const serverSuffix = `:${serverName}`;
+              const canonicalUrl = McpServerOAuth.tryCanonicalMcpServerUrl(url);
+              const urlSuffix = canonicalUrl === undefined ? undefined : `:${canonicalUrl}`;
               for (const key of announced) {
-                if (key.endsWith(suffix)) announced.delete(key);
+                if (
+                  key.endsWith(serverSuffix) ||
+                  (urlSuffix !== undefined && key.endsWith(urlSuffix))
+                ) {
+                  announced.delete(key);
+                }
               }
             }),
           ),
@@ -436,7 +443,8 @@ export const layerAuthNotifier = Layer.effect(
           ) ?? projection.runs.at(-1);
         if (run === undefined) return;
 
-        const key = `${event.threadId}:${run.id}:${event.serverName}`;
+        const dedupTarget = McpServerOAuth.tryCanonicalMcpServerUrl(event.url) ?? event.serverName;
+        const key = `${event.threadId}:${run.id}:${dedupTarget}`;
         if (announced.has(key)) return;
         announced.add(key);
 
@@ -481,7 +489,7 @@ export const layerAuthNotifier = Layer.effect(
                 payload: {
                   id: idAllocator.derive.runSignalTurnItem({
                     runId: run.id,
-                    signal: `mcp-sign-in:${event.serverName}`,
+                    signal: `mcp-sign-in:${dedupTarget}`,
                   }),
                   threadId: event.threadId,
                   runId: run.id,

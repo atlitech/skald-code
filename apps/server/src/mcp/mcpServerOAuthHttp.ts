@@ -1,8 +1,24 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
+import { requestUrl } from "../requestUrl.ts";
 import * as McpServerOAuth from "./McpServerOAuth.ts";
+
+const ClientMetadataDocumentSchema = Schema.Struct({
+  client_id: Schema.String,
+  client_name: Schema.String,
+  client_uri: Schema.String,
+  redirect_uris: Schema.Array(Schema.String),
+  grant_types: Schema.Array(Schema.String),
+  response_types: Schema.Array(Schema.String),
+  token_endpoint_auth_method: Schema.String,
+});
+const encodeClientMetadataDocument = Schema.encodeSync(
+  Schema.fromJsonString(ClientMetadataDocumentSchema),
+);
 
 const PAGE_HEADERS = {
   "content-security-policy":
@@ -52,41 +68,81 @@ const renderPage = (title: string, heading: string, detail: string) => `<!doctyp
 export const routeLayer = Layer.unwrap(
   Effect.gen(function* () {
     const oauth = yield* McpServerOAuth.McpServerOAuth;
-    return HttpRouter.add(
-      "GET",
-      McpServerOAuth.MCP_CLIENT_OAUTH_CALLBACK_PATH,
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const url = new URL(request.url, "http://localhost");
-        const outcome = yield* oauth.completeFromHttpCallback({
-          state: url.searchParams.get("state") ?? undefined,
-          code: url.searchParams.get("code") ?? undefined,
-          error: url.searchParams.get("error") ?? undefined,
-          errorDescription: url.searchParams.get("error_description") ?? undefined,
-        });
-        if (outcome.ok) {
+    return Layer.mergeAll(
+      HttpRouter.add(
+        "GET",
+        McpServerOAuth.MCP_CLIENT_OAUTH_CALLBACK_PATH,
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const url = new URL(request.url, "http://localhost");
+          const outcome = yield* oauth.completeFromHttpCallback({
+            state: url.searchParams.get("state") ?? undefined,
+            code: url.searchParams.get("code") ?? undefined,
+            error: url.searchParams.get("error") ?? undefined,
+            errorDescription: url.searchParams.get("error_description") ?? undefined,
+          });
+          if (outcome.ok) {
+            return HttpServerResponse.text(
+              renderPage(
+                "Signed in",
+                outcome.serverName ? `Signed in to ${outcome.serverName}` : "Signed in",
+                outcome.message,
+              ),
+              {
+                status: 200,
+                contentType: "text/html; charset=utf-8",
+                headers: PAGE_HEADERS,
+              },
+            );
+          }
           return HttpServerResponse.text(
-            renderPage(
-              "Signed in",
-              outcome.serverName ? `Signed in to ${outcome.serverName}` : "Signed in",
-              outcome.message,
-            ),
+            renderPage("Sign-in failed", "This sign-in couldn't finish", outcome.message),
             {
-              status: 200,
+              status: 400,
               contentType: "text/html; charset=utf-8",
               headers: PAGE_HEADERS,
             },
           );
-        }
-        return HttpServerResponse.text(
-          renderPage("Sign-in failed", "This sign-in couldn't finish", outcome.message),
-          {
-            status: 400,
-            contentType: "text/html; charset=utf-8",
-            headers: PAGE_HEADERS,
-          },
-        );
-      }),
+        }),
+      ),
+      HttpRouter.add(
+        "GET",
+        McpServerOAuth.MCP_CLIENT_OAUTH_METADATA_PATH,
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const resolved = requestUrl(request);
+          if (
+            Option.isNone(resolved) ||
+            resolved.value.protocol !== "https:" ||
+            McpServerOAuth.isLoopbackOrigin(resolved.value.origin)
+          ) {
+            return HttpServerResponse.text("Not Found", { status: 404 });
+          }
+          const origin = resolved.value.origin;
+          const document = {
+            client_id: `${origin}${McpServerOAuth.MCP_CLIENT_OAUTH_METADATA_PATH}`,
+            client_name: "Skald Code",
+            client_uri: origin,
+            redirect_uris: [
+              `${origin}${McpServerOAuth.MCP_CLIENT_OAUTH_CALLBACK_PATH}`,
+              `http://127.0.0.1${McpServerOAuth.MCP_CLIENT_OAUTH_CALLBACK_PATH}`,
+              `http://localhost${McpServerOAuth.MCP_CLIENT_OAUTH_CALLBACK_PATH}`,
+              `http://[::1]${McpServerOAuth.MCP_CLIENT_OAUTH_CALLBACK_PATH}`,
+            ],
+            grant_types: ["authorization_code", "refresh_token"],
+            response_types: ["code"],
+            token_endpoint_auth_method: "none",
+          };
+          return HttpServerResponse.text(encodeClientMetadataDocument(document), {
+            status: 200,
+            contentType: "application/json; charset=utf-8",
+            headers: {
+              "cache-control": "public, max-age=3600",
+              "x-content-type-options": "nosniff",
+            },
+          });
+        }),
+      ),
     );
   }),
 );

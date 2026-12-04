@@ -21,6 +21,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { base64UrlEncode } from "../auth/utils.ts";
 
 export const MCP_CLIENT_OAUTH_CALLBACK_PATH = "/oauth/mcp-client/callback";
+export const MCP_CLIENT_OAUTH_METADATA_PATH = "/oauth/mcp-client/metadata.json";
+export const DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL =
+  "https://cdn.jsdelivr.net/gh/atlitech/skald-code@atli/oauth/mcp-client-metadata.json";
 
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const PENDING_FLOW_TTL_MS = 10 * 60 * 1_000;
@@ -139,6 +142,7 @@ const AuthorizationServerMetadataSchema = Schema.Struct({
   registration_endpoint: Schema.optional(Schema.String),
   revocation_endpoint: Schema.optional(Schema.String),
   scopes_supported: Schema.optional(Schema.Array(Schema.String)),
+  client_id_metadata_document_supported: Schema.optional(Schema.Boolean),
 });
 const decodeAuthorizationServerMetadata = Schema.decodeUnknownOption(
   Schema.fromJsonString(AuthorizationServerMetadataSchema),
@@ -187,6 +191,7 @@ interface DiscoveredOAuthMetadata {
   readonly registrationEndpoint?: string | undefined;
   readonly revocationEndpoint?: string | undefined;
   readonly scope?: string | undefined;
+  readonly clientIdMetadataDocumentSupported: boolean;
 }
 
 interface PendingOAuthFlow {
@@ -224,6 +229,35 @@ function canonicalMcpServerUrl(rawUrl: string): string {
   const parsed = new URL(rawUrl.trim());
   parsed.hash = "";
   return parsed.toString();
+}
+
+export function tryCanonicalMcpServerUrl(rawUrl: string): string | undefined {
+  try {
+    return canonicalMcpServerUrl(rawUrl);
+  } catch {
+    return undefined;
+  }
+}
+
+export function isLoopbackOrigin(origin: string): boolean {
+  try {
+    return LOOPBACK_HOSTNAMES.has(new URL(origin).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function isValidClientMetadataDocumentUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username.length > 0 || parsed.password.length > 0) return false;
+    if (parsed.hash.length > 0) return false;
+    if (LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase())) return false;
+    return parsed.pathname.length > 1;
+  } catch {
+    return false;
+  }
 }
 
 export function isAllowedOAuthEndpointUrl(rawUrl: string): boolean {
@@ -326,6 +360,18 @@ const bytesToHex = (bytes: Uint8Array): string =>
 export interface McpServerOAuthOptions {
   readonly localOrigin?: string | undefined;
   readonly clientName?: string | undefined;
+  readonly clientMetadataUrl?: string | null | undefined;
+}
+
+function resolveClientMetadataUrl(option: string | null | undefined): string | undefined {
+  if (option === null) return undefined;
+  const candidate =
+    option ??
+    process.env.T3CODE_MCP_OAUTH_CLIENT_METADATA_URL?.trim() ??
+    DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL;
+  return candidate.length > 0 && isValidClientMetadataDocumentUrl(candidate)
+    ? candidate.trim()
+    : undefined;
 }
 
 const makeWithOptions = Effect.fn("McpServerOAuth.make")(function* (
@@ -338,6 +384,7 @@ const makeWithOptions = Effect.fn("McpServerOAuth.make")(function* (
   const httpServerOption = yield* Effect.serviceOption(HttpServer.HttpServer);
   const localOrigin = getLocalOriginFromHttpServer(httpServerOption, options.localOrigin);
   const clientName = options.clientName ?? DEFAULT_CLIENT_NAME;
+  const resolvedClientMetadataUrl = resolveClientMetadataUrl(options.clientMetadataUrl);
 
   const credentialCache = new Map<string, StoredCredential | null>();
   const needsAuthKeys = new Set<string>();
@@ -546,6 +593,7 @@ const makeWithOptions = Effect.fn("McpServerOAuth.make")(function* (
           registrationEndpoint,
           revocationEndpoint,
           scope,
+          clientIdMetadataDocumentSupported: meta.client_id_metadata_document_supported === true,
         };
       }
     }
@@ -874,29 +922,41 @@ const makeWithOptions = Effect.fn("McpServerOAuth.make")(function* (
 
     const metadata = yield* discoverOAuthMetadata(target, secretKey);
     const reachableOrigin = normalizeCallbackOrigin(callbackOrigin);
-    const autoCallback = reachableOrigin !== undefined;
-    const redirectUri = `${reachableOrigin ?? localOrigin}${MCP_CLIENT_OAUTH_CALLBACK_PATH}`;
 
     let clientId = target.clientId;
     let clientSecret = target.clientSecret;
+    let autoCallback = reachableOrigin !== undefined;
+    let redirectUri = `${reachableOrigin ?? localOrigin}${MCP_CLIENT_OAUTH_CALLBACK_PATH}`;
+
     if (!clientId) {
-      const existing = yield* readStoredCredential(secretKey);
-      if (existing && existing.redirectUri === redirectUri && existing.clientId.length > 0) {
-        clientId = existing.clientId;
-        clientSecret = existing.clientSecret;
-      } else if (metadata.registrationEndpoint) {
-        const registered = yield* registerClient({
-          serverName: target.serverName,
-          registrationEndpoint: metadata.registrationEndpoint,
-          redirectUri,
-        });
-        clientId = registered.clientId;
-        clientSecret = registered.clientSecret;
+      if (metadata.clientIdMetadataDocumentSupported && resolvedClientMetadataUrl !== undefined) {
+        const cimdOrigin = new URL(resolvedClientMetadataUrl).origin;
+        const cimdAllowsReachable =
+          reachableOrigin !== undefined &&
+          (isLoopbackOrigin(reachableOrigin) || reachableOrigin === cimdOrigin);
+        autoCallback = cimdAllowsReachable;
+        redirectUri = `${cimdAllowsReachable ? reachableOrigin : localOrigin}${MCP_CLIENT_OAUTH_CALLBACK_PATH}`;
+        clientId = resolvedClientMetadataUrl;
+        clientSecret = undefined;
       } else {
-        return yield* fail(
-          target.serverName,
-          `${target.serverName} requires a pre-registered OAuth clientId in settings.json.`,
-        );
+        const existing = yield* readStoredCredential(secretKey);
+        if (existing && existing.redirectUri === redirectUri && existing.clientId.length > 0) {
+          clientId = existing.clientId;
+          clientSecret = existing.clientSecret;
+        } else if (metadata.registrationEndpoint) {
+          const registered = yield* registerClient({
+            serverName: target.serverName,
+            registrationEndpoint: metadata.registrationEndpoint,
+            redirectUri,
+          });
+          clientId = registered.clientId;
+          clientSecret = registered.clientSecret;
+        } else {
+          return yield* fail(
+            target.serverName,
+            `${target.serverName} requires a pre-registered OAuth clientId in settings.json.`,
+          );
+        }
       }
     }
 

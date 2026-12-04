@@ -405,6 +405,53 @@ describe("McpHttpProxy", () => {
               });
               assert.equal(afterRefresh.status, 200);
               assert.deepEqual(upstreamAuthHeaders, ["Bearer token-v1", "Bearer token-v2"]);
+
+              // Self-hosted CIMD metadata endpoint serves JSON over HTTPS and 404 over loopback HTTP.
+              const localMetadata = yield* fetch("/oauth/mcp-client/metadata.json");
+              assert.equal(localMetadata.status, 404);
+              const httpsMetadata = yield* fetch("/oauth/mcp-client/metadata.json", {
+                headers: {
+                  host: "skald.example.com",
+                  "x-forwarded-proto": "https",
+                },
+              });
+              assert.equal(httpsMetadata.status, 200);
+              assert.include(httpsMetadata.headers.get("content-type") ?? "", "application/json");
+              assert.deepEqual(yield* Effect.promise(() => httpsMetadata.json()), {
+                client_id: "https://skald.example.com/oauth/mcp-client/metadata.json",
+                client_name: "Skald Code",
+                client_uri: "https://skald.example.com",
+                redirect_uris: [
+                  "https://skald.example.com/oauth/mcp-client/callback",
+                  "http://127.0.0.1/oauth/mcp-client/callback",
+                  "http://localhost/oauth/mcp-client/callback",
+                  "http://[::1]/oauth/mcp-client/callback",
+                ],
+                grant_types: ["authorization_code", "refresh_token"],
+                response_types: ["code"],
+                token_endpoint_auth_method: "none",
+              });
+
+              // An aliased plugin proxy target reports its displayName in 401 notifications.
+              yield* oauth.signOut({ serverName: "skald", url: MCP_URL });
+              const aliasTargets = new Map(proxyTargets);
+              aliasTargets.set("skald_skald", {
+                name: "skald_skald",
+                url: MCP_URL,
+                headers: {},
+                displayName: "skald",
+              });
+              yield* sessions.set({ ...issued.config, proxyTargets: aliasTargets });
+              const alias401 = yield* fetch("/mcp/proxy/skald_skald", {
+                method: "POST",
+                headers: {
+                  authorization: issued.config.authorizationHeader,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "initialize" }),
+              });
+              assert.equal(alias401.status, 401);
+              assert.equal(authRequiredEvents.at(-1)?.serverName, "skald");
             }),
         );
       }),
