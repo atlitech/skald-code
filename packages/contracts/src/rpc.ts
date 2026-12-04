@@ -197,11 +197,16 @@ import {
 import { KeybindingsConfigError } from "./keybindings.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
+  McpServerAuthCompleteInput,
+  McpServerAuthStartInput,
+  McpServerAuthTargetInput,
+  McpServerAuthWaitInput,
   ProviderMcpSignInCompleteInput,
   ProviderMcpSignInCompleteResult,
   ProviderMcpSignInError,
   ProviderMcpSignInStartInput,
   ProviderMcpSignInStartResult,
+  ProviderMcpSignInWaitInput,
   ProviderUploadFeedbackError,
   ProviderUploadFeedbackInput,
   ProviderUploadFeedbackResult,
@@ -541,6 +546,11 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  providerMcpSignInWait: "provider.mcpSignIn.wait",
+  mcpServerAuthStart: "tools.mcpAuth.start",
+  mcpServerAuthComplete: "tools.mcpAuth.complete",
+  mcpServerAuthWait: "tools.mcpAuth.wait",
+  mcpServerAuthSignOut: "tools.mcpAuth.signOut",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -1938,6 +1948,36 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
+const WsProviderMcpSignInWaitRpc = Rpc.make(WS_METHODS.providerMcpSignInWait, {
+  payload: ProviderMcpSignInWaitInput,
+  success: ProviderMcpSignInCompleteResult,
+  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpServerAuthStartRpc = Rpc.make(WS_METHODS.mcpServerAuthStart, {
+  payload: McpServerAuthStartInput,
+  success: ProviderMcpSignInStartResult,
+  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpServerAuthCompleteRpc = Rpc.make(WS_METHODS.mcpServerAuthComplete, {
+  payload: McpServerAuthCompleteInput,
+  success: ProviderMcpSignInCompleteResult,
+  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpServerAuthWaitRpc = Rpc.make(WS_METHODS.mcpServerAuthWait, {
+  payload: McpServerAuthWaitInput,
+  success: ProviderMcpSignInCompleteResult,
+  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpServerAuthSignOutRpc = Rpc.make(WS_METHODS.mcpServerAuthSignOut, {
+  payload: McpServerAuthTargetInput,
+  success: Schema.Void,
+  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   payload: VcsStatusInput,
   success: VcsBranchStatus,
@@ -2805,6 +2845,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsProviderMcpSignInWaitRpc,
+  WsMcpServerAuthStartRpc,
+  WsMcpServerAuthCompleteRpc,
+  WsMcpServerAuthWaitRpc,
+  WsMcpServerAuthSignOutRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,

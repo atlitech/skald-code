@@ -2,6 +2,7 @@ import {
   type AgentToolsList,
   type AgentToolsMcpServer,
   type AgentToolsSkill,
+  type McpServerAuthStatus,
   mcpServerTransportSummary,
   type ProjectId,
   type ProviderInstanceId,
@@ -14,6 +15,8 @@ import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agent
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import { hasStaticAuthorizationHeader } from "./McpHttpProxy.ts";
+import { isAllowedOAuthEndpointUrl } from "./McpServerOAuth.ts";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -63,6 +66,7 @@ export function listAgentTools(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   /** The folder the thread's agents work in; its scanned skills replace the machine's, as in the composer. */
   readonly cwd?: string | undefined;
+  readonly authStatuses?: ReadonlyMap<string, McpServerAuthStatus> | undefined;
 }): AgentToolsList {
   const project = resolveProjectSettings(input.settings, input.projectId).settings;
   const effective = applyThreadToolOverrides(project, input.overrides);
@@ -73,12 +77,20 @@ export function listAgentTools(input: {
   const mcpServers = Object.entries(project.mcpServers)
     .map(([name, server]): AgentToolsMcpServer => {
       const own = projectEntries !== undefined && Object.hasOwn(projectEntries, name);
+      const authSupported =
+        server.transport.type === "http" &&
+        !hasStaticAuthorizationHeader(server.transport.headers) &&
+        isAllowedOAuthEndpointUrl(server.transport.url);
+      const authStatus = input.authStatuses?.get(name);
       return {
         name,
         summary: mcpServerTransportSummary(server.transport),
         definedBy: own && projectEntries[name]!.transport !== undefined ? "project" : "settings",
         settingsEnabled: server.enabled,
         enabled: effective.mcpServers[name]!.enabled,
+        transportType: server.transport.type,
+        authSupported,
+        ...(authStatus === undefined ? {} : { authStatus }),
       };
     })
     .toSorted(byName);

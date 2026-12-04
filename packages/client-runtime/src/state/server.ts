@@ -1485,11 +1485,15 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
     ),
   );
-  // Changes whenever what the tool list reads does: settings or the providers' skill scans.
+  const toolsListVersion = Atom.family((_environmentId: EnvironmentId) => Atom.make(0));
+  const bumpToolsList = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    registry.update(toolsListVersion(environmentId), (current: number) => current + 1);
+  // Changes whenever what the tool list reads does: settings, skill scans, or MCP OAuth state.
   const toolsListInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => [
       get(settingsValueAtom(environmentId)),
       get(providersValueAtom(environmentId)),
+      get(toolsListVersion(environmentId)),
     ]),
   );
   const welcomeStateFamily = Atom.family((environmentId: EnvironmentId) =>
@@ -1622,6 +1626,32 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:tools-list",
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
+    }),
+    mcpServerAuthStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-auth-start",
+      tag: WS_METHODS.mcpServerAuthStart,
+      onSuccess: ({ environmentId }, registry, result) =>
+        Effect.sync(() => {
+          if (result.signedInAt !== null) bumpToolsList(registry, environmentId);
+        }),
+    }),
+    mcpServerAuthComplete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-auth-complete",
+      tag: WS_METHODS.mcpServerAuthComplete,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => bumpToolsList(registry, environmentId)),
+    }),
+    mcpServerAuthWait: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-auth-wait",
+      tag: WS_METHODS.mcpServerAuthWait,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => bumpToolsList(registry, environmentId)),
+    }),
+    mcpServerAuthSignOut: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-auth-sign-out",
+      tag: WS_METHODS.mcpServerAuthSignOut,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => bumpToolsList(registry, environmentId)),
     }),
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",

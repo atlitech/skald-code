@@ -7,6 +7,7 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { formatEnvironmentQueryError } from "../../state/query";
+import { readPreparedConnection } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button, InlineButton } from "../ui/button";
@@ -24,8 +25,17 @@ import { toastManager } from "../ui/toast";
 
 type SignIn =
   | { readonly phase: "starting" }
-  | { readonly phase: "ready" | "finishing"; readonly url: string }
-  | { readonly phase: "failed"; readonly url: string | null; readonly message: string };
+  | {
+      readonly phase: "ready" | "finishing";
+      readonly url: string;
+      readonly autoCallback: boolean;
+    }
+  | {
+      readonly phase: "failed";
+      readonly url: string | null;
+      readonly autoCallback: boolean;
+      readonly message: string;
+    };
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 
@@ -56,6 +66,7 @@ export function McpSignInAction({
   );
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
+  const wait = useAtomCommand(threadEnvironment.mcpSignInWait, { reportFailure: false });
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const [signIn, setSignIn] = useState<SignIn | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
@@ -76,32 +87,60 @@ export function McpSignInAction({
     const current = ++attempt.current;
     setSignIn({ phase: "starting" });
     setCallbackUrl("");
-    const result = await start({ environmentId, input });
+    const callbackOrigin = readPreparedConnection(environmentId)?.httpBaseUrl ?? undefined;
+    const result = await start({
+      environmentId,
+      input: {
+        ...input,
+        ...(callbackOrigin === undefined ? {} : { callbackOrigin }),
+      },
+    });
     if (current !== attempt.current) return;
     if (result._tag === "Failure") {
-      setSignIn({ phase: "failed", url: null, message: formatEnvironmentQueryError(result.cause) });
+      setSignIn({
+        phase: "failed",
+        url: null,
+        autoCallback: false,
+        message: formatEnvironmentQueryError(result.cause),
+      });
     } else if (result.value.authorizationUrl === null) {
       done();
     } else {
-      setSignIn({ phase: "ready", url: result.value.authorizationUrl });
+      const autoCallback = result.value.autoCallback === true;
+      setSignIn({ phase: "ready", url: result.value.authorizationUrl, autoCallback });
+      if (result.value.flowId) {
+        const flowId = result.value.flowId;
+        void wait({ environmentId, input: { ...input, flowId } }).then((waited) => {
+          if (current !== attempt.current) return;
+          if (waited._tag === "Success") {
+            done();
+          }
+        });
+      }
     }
   };
-  const finish = async (url: string) => {
+  const finish = async (url: string, autoCallback: boolean) => {
     if (callbackUrl.trim().length === 0) return;
-    const current = attempt.current;
-    setSignIn({ phase: "finishing", url });
+    const current = ++attempt.current;
+    setSignIn({ phase: "finishing", url, autoCallback });
     const result = await complete({
       environmentId,
       input: { ...input, callbackUrl: callbackUrl.trim() },
     });
     if (current !== attempt.current) return;
     if (result._tag === "Failure") {
-      setSignIn({ phase: "failed", url, message: formatEnvironmentQueryError(result.cause) });
+      setSignIn({
+        phase: "failed",
+        url,
+        autoCallback,
+        message: formatEnvironmentQueryError(result.cause),
+      });
     } else {
       done();
     }
   };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
+  const autoCallback = signIn !== null && signIn.phase !== "starting" ? signIn.autoCallback : false;
 
   return (
     <>
@@ -131,10 +170,17 @@ export function McpSignInAction({
           <DialogHeader>
             <DialogTitle>{gt`Sign in to ${{ server }}`}</DialogTitle>
             <DialogDescription>
-              <T>
-                Approve access in your browser. It then opens a page that may not load: copy that
-                page's address and paste it here.
-              </T>
+              {autoCallback ? (
+                <T>
+                  Approve access in your browser to finish automatically. If your browser can't
+                  reach this server, copy the address it lands on and paste it below.
+                </T>
+              ) : (
+                <T>
+                  Approve access in your browser. It then opens a page that may not load: copy that
+                  page's address and paste it here.
+                </T>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -149,7 +195,7 @@ export function McpSignInAction({
                 className="grid gap-4"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void finish(url);
+                  void finish(url, autoCallback);
                 }}
               >
                 <div className="flex flex-wrap gap-2">

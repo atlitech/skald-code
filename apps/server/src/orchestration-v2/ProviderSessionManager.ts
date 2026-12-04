@@ -62,6 +62,7 @@ import {
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as McpHttpProxy from "../mcp/McpHttpProxy.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -779,7 +780,24 @@ export const layerWithOptions = (
                   ) {
                     // The credential stays; the user's tools are re-read on
                     // every prepare so a reopened process picks up an edit.
-                    yield* mcpSessions.set({ ...existing, tools });
+                    const proxied = McpHttpProxy.rewriteMcpServersForProxy({
+                      servers: tools.servers,
+                      mcpEndpoint: existing.endpoint,
+                      authorizationHeader: existing.authorizationHeader,
+                    });
+                    if (existing.proxyTargets !== undefined) {
+                      for (const [name, target] of existing.proxyTargets) {
+                        if (!proxied.proxyTargets.has(name)) {
+                          proxied.proxyTargets.set(name, target);
+                        }
+                      }
+                    }
+                    yield* mcpSessions.set({
+                      ...existing,
+                      tools: agentTools(proxied.servers, tools.disabledSkills),
+                      proxyTargets: proxied.proxyTargets,
+                      registerProxyTarget: proxied.registerProxyTarget,
+                    });
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
@@ -792,9 +810,16 @@ export const layerWithOptions = (
                   capabilities,
                   subagent,
                 });
+                const proxied = McpHttpProxy.rewriteMcpServersForProxy({
+                  servers: tools.servers,
+                  mcpEndpoint: credential.config.endpoint,
+                  authorizationHeader: credential.config.authorizationHeader,
+                });
                 yield* mcpSessions.set({
                   ...credential.config,
-                  tools,
+                  tools: agentTools(proxied.servers, tools.disabledSkills),
+                  proxyTargets: proxied.proxyTargets,
+                  registerProxyTarget: proxied.registerProxyTarget,
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(
