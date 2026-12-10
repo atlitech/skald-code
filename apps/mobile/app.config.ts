@@ -90,11 +90,9 @@ if (
 const PREVIEW_ASSETS = {
   appIcon: fromRepoRoot(BRAND_ASSET_PATHS.nightlyIosIconPng),
   iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.nightlyIconComposerProject),
-  splashIcon: fromRepoRoot(BRAND_ASSET_PATHS.nightlyIosIconPng),
   androidAdaptiveForeground,
   androidAdaptiveBackgroundColor: "#111533",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-nightly.png",
-  androidSplashIcon: "./assets/android-splash-icon-nightly.png",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#7565C7",
@@ -103,11 +101,9 @@ const PREVIEW_ASSETS = {
 const RELEASE_ASSETS = {
   appIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIosIconPng),
   iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIconComposerProject),
-  splashIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIosIconPng),
   androidAdaptiveForeground,
   androidAdaptiveBackgroundColor: "#000000",
   androidAdaptiveBackgroundImage: undefined,
-  androidSplashIcon: "./assets/android-splash-icon-prod.png",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#FFFFFF",
@@ -314,7 +310,7 @@ const config: ExpoConfig = {
   slug: isPersonalBuild && !isIosPersonalTeamBuild ? "skald-code" : "t3-code",
   platforms: ["ios", "android"],
   scheme: isIosPersonalTeamBuild ? `t3code-${iosBundleIdentifier}` : variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.1",
+  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.5.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
@@ -501,7 +497,7 @@ const config: ExpoConfig = {
       {
         microphonePermission: "Allow Skald Code to use your microphone for voice input.",
         recordAudioAndroid: true,
-        enableBackgroundPlayback: false,
+        enableBackgroundPlayback: true,
         enableBackgroundRecording: false,
       },
     ],
@@ -509,7 +505,7 @@ const config: ExpoConfig = {
       "expo-camera",
       {
         cameraPermission:
-          "Allow Skald Code to access your camera so you can scan pairing QR codes.",
+          "Allow Skald Code to use your camera to scan pairing QR codes and take photos to attach.",
         microphonePermission: false,
         barcodeScannerEnabled: true,
         recordAudioAndroid: false,
@@ -525,30 +521,26 @@ const config: ExpoConfig = {
     ],
     [
       "expo-splash-screen",
-      {
-        image: variant.assets.splashIcon,
-        resizeMode: "contain",
-        backgroundColor: "#f8f9f5",
-        imageWidth: 220,
-        dark: {
-          image:
-            "splashIconDark" in variant.assets
-              ? variant.assets.splashIconDark
-              : variant.assets.splashIcon,
-          backgroundColor: "#101c28",
-        },
-        android: {
-          // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
-          image: variant.assets.androidSplashIcon,
-          imageWidth: 288,
-          dark: {
-            image:
-              "androidSplashIconDark" in variant.assets
-                ? variant.assets.androidSplashIconDark
-                : variant.assets.androidSplashIcon,
-          },
-        },
-      },
+      "splashIcon" in variant.assets
+        ? {
+            image: variant.assets.splashIcon,
+            resizeMode: "contain",
+            backgroundColor: "#f8f9f5",
+            imageWidth: 220,
+            dark: {
+              image: variant.assets.splashIconDark,
+              backgroundColor: "#101c28",
+            },
+            android: {
+              // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
+              image: variant.assets.androidSplashIcon,
+              imageWidth: 288,
+              dark: {
+                image: variant.assets.androidSplashIconDark,
+              },
+            },
+          }
+        : { backgroundColor: "#ffffff", dark: { backgroundColor: "#0a0a0a" } },
     ],
     [
       "expo-build-properties",
@@ -592,6 +584,7 @@ const config: ExpoConfig = {
           "./plugins/withoutPersonalAndroidObserve.cjs",
         ]
       : []),
+    "./plugins/withAndroidFreshLaunchIntent.cjs",
   ],
   extra: {
     appVariant: APP_VARIANT,

@@ -5,7 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
-import { SidebarThreadGroup, useSidebarThreadGroups } from "./SidebarThreadGroup";
+import { SidebarThreadGroup, useSidebarThreadGroups } from "./SidebarThreadChildren";
 
 function GroupHarness(
   props: Parameters<typeof useSidebarThreadGroups>[0] & {

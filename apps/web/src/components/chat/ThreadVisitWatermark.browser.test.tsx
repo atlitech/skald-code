@@ -36,8 +36,6 @@ const shellAtom = Atom.family((_key: string) => Atom.make<unknown>(null).pipe(At
 
 const NOW = Date.parse("2026-01-04T00:00:00.000Z");
 const ENVIRONMENT = EnvironmentId.make("environment-visit-watermark");
-const threadA: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("a") };
-const threadB: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("b") };
 
 function setup() {
   mocks.visitRun.mockReset();
@@ -61,6 +59,10 @@ function visitedThreadIds() {
     ([, input]) => (input as { input: { threadId: string } }).input.threadId,
   );
 }
+
+const threadA: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("a") };
+
+const threadB: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("b") };
 
 it("records the visit of the next thread at once after switching threads", async () => {
   using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);

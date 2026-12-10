@@ -1,3 +1,6 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
@@ -64,6 +67,11 @@ export function McpSignInAction({
   const signedIn = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
+  const canDismiss = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const dismissedServers = useAtomValue(
+    serverEnvironment.settingsValueAtom(environmentId),
+  )?.dismissedMcpSignIns;
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const wait = useAtomCommand(threadEnvironment.mcpSignInWait, { reportFailure: false });
@@ -149,16 +157,33 @@ export function McpSignInAction({
           <T>Signed in</T>
         </span>
       ) : (
-        <InlineButton
-          aria-label={gt`Sign in to ${{ server }}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            void begin();
-          }}
-          onKeyDown={stopRowToggle}
-        >
-          <T>Sign in</T>
-        </InlineButton>
+        <>
+          <InlineButton
+            aria-label={gt`Sign in to ${{ server }}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              void begin();
+            }}
+            onKeyDown={stopRowToggle}
+          >
+            <T>Sign in</T>
+          </InlineButton>
+          {canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
+            <InlineButton
+              aria-label={gt`Don't ask to sign in to ${{ server }} again`}
+              onClick={(event) => {
+                event.stopPropagation();
+                void updateSettings({
+                  environmentId,
+                  input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
+                });
+              }}
+              onKeyDown={stopRowToggle}
+            >
+              <T>Don't ask again</T>
+            </InlineButton>
+          ) : null}
+        </>
       )}
       <Dialog
         open={signIn !== null}

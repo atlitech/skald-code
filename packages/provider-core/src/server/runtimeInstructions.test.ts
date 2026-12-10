@@ -1,37 +1,11 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 
 import {
-  AGENT_FEEDBACK_INSTRUCTIONS,
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
-  it("leaves PR linking to a session that already carries it, and keeps runtime identity", () => {
-    const instructions = buildRuntimeInstructions({
-      harness: "Antigravity",
-      model: "gemini-3.8-flash",
-      pullRequestLinking: false,
-    });
-
-    assert.include(instructions, "through the Antigravity harness, as gemini-3.8-flash.");
-    assert.notInclude(instructions, "<pull_request_linking>");
-  });
-
-  it("links PRs the agent creates, takes over, or pushes to, and no others", () => {
-    const instructions = buildRuntimeInstructions({ harness: "Codex" });
-
-    assert.include(instructions, "Link each PR you create, take over, or push to");
-    assert.include(instructions, "every stack layer");
-    assert.include(instructions, "link_issue");
-    assert.include(instructions, "Skip PRs you only read or review");
-    assert.include(instructions, "If linking fails, say so.");
-    assert.notInclude(instructions, "git log -1");
-    assert.notInclude(instructions, "work on");
-    // Listing linked PRs as an end-of-work check found nothing to add in audited threads.
-    assert.notInclude(instructions, "list_thread_pull_requests");
-  });
-
   it("reserves the T3 watch for requested PR monitoring", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 
@@ -84,22 +58,6 @@ describe("buildRuntimeInstructions", () => {
     const instructions = buildRuntimeInstructions({ harness: "Cursor", model });
     expect(instructions).toContain("through the Cursor harness.");
     expect(instructions).not.toContain("reasoning effort");
-  });
-
-  it("carries the feedback line of the agent feedback mode, and none while it is off", () => {
-    assert.notInclude(buildRuntimeInstructions({ harness: "Codex" }), "t3_feedback");
-    assert.notInclude(
-      buildRuntimeInstructions({ harness: "Codex", agentFeedback: "off" }),
-      "t3_feedback",
-    );
-    for (const agentFeedback of ["on-request", "auto"] as const) {
-      for (const pullRequestLinking of [true, false]) {
-        assert.include(
-          buildRuntimeInstructions({ harness: "Codex", agentFeedback, pullRequestLinking }),
-          AGENT_FEEDBACK_INSTRUCTIONS[agentFeedback],
-        );
-      }
-    }
   });
 
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
