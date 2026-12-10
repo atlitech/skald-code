@@ -330,7 +330,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
               ${JSON.stringify({ lineage: { rootThreadId: id === "active-child" ? "protected-parent" : id } })})`;
             yield* sql`INSERT INTO orchestration_v2_projection_messages (
               message_id, thread_id, role, streaming, created_at, updated_at, payload_json
-            ) VALUES (${id}, ${id}, 'assistant', 0, '2026-09-01', '2026-09-01', '{"text":"protected"}')`;
+            ) VALUES (${id}, ${id}, 'assistant', 0, '2026-09-01', '2026-09-01', '{"text":"needle"}')`;
           }
           yield* sql`INSERT INTO orchestration_v2_effect_outbox (
             effect_id, command_id, thread_id, effect_type, payload_json, status, attempt_count,
@@ -413,7 +413,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
               FROM orchestration_v2_message_search AS search
               JOIN orchestration_v2_projection_messages AS messages ON messages.rowid = search.rowid
               WHERE orchestration_v2_message_search MATCH '"needle"'`,
-            [{ messageId: "recent" }],
+            [{ messageId: "active-child" }],
           );
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
         assert.equal((yield* maintenance.pruneDeletedThreads(dbPath, 30)).batches, 0);

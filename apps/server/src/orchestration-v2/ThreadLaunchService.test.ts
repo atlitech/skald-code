@@ -45,6 +45,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
+import * as Supervisor from "effect/Supervisor";
 import * as TestClock from "effect/testing/TestClock";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
@@ -640,7 +641,27 @@ it.effect("coalesces scheduled ticks without disturbing the thread's queued mess
           register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
             Effect.gen(function* () {
               const context = yield* Effect.context<R>();
-              workers.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+              workers.set(
+                name,
+                Effect.withFiber((tick) => {
+                  // Join each dispatch the tick forks. Its outcome watcher can live until the turn ends.
+                  const dispatches: Fiber.Fiber<unknown, unknown>[] = [];
+                  return work.pipe(
+                    Effect.provideService(Supervisor.Supervisor, {
+                      onStart(fiber, parent) {
+                        if (parent === tick) dispatches.push(fiber);
+                      },
+                      onEnd() {},
+                      onBlock() {},
+                      onUnblock() {},
+                    }),
+                    Effect.provideContext(context),
+                    Effect.andThen(() => Fiber.awaitAll(dispatches)),
+                    Effect.map((results) => assert.isTrue(results.every(Exit.isSuccess))),
+                    Effect.orDie,
+                  );
+                }),
+              );
             }),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),

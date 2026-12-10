@@ -415,14 +415,17 @@ export function useThreadListActions(
     plan: ThreadUndo.ThreadUndoPlan,
     sequence: number,
     groupPlans = [{ thread, plan }],
-  ) =>
+  ) => {
+    const restoreGroup = async () => {
+      for (const entry of groupPlans) await runUndoPlan(entry.thread, action, entry.plan);
+    };
     showThreadUndoNotice({
       action,
       sequence,
       claim,
       undo: async () => {
         try {
-          for (const entry of groupPlans) await runUndoPlan(entry.thread, action, entry.plan);
+          await restoreGroup();
         } catch (error) {
           Dialog.alert(
             m(msg("Could not undo thread action")),
@@ -433,6 +436,7 @@ export function useThreadListActions(
         }
       },
     });
+  };
   const offerBulkUndo = (
     entries: ReadonlyArray<{
       readonly thread: EnvironmentThreadShell;

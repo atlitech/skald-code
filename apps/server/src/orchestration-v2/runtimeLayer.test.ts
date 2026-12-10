@@ -6918,6 +6918,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
 
       let status: "pending" | "success" = "pending";
+      let checkName = "lint";
       const commentAt = DateTime.formatIso(
         DateTime.add(DateTime.makeUnsafe(started.startedAt), { seconds: 1 }),
       );
@@ -6929,7 +6930,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({ projectId, number: 13, at: commentAt }),
-              checks: [{ name: "lint", status, description: null, url: null, required: true }],
+              checks: [{ name: checkName, status, description: null, url: null, required: true }],
             })),
           activity: () =>
             Effect.succeed({
@@ -6970,6 +6971,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       status = "success";
       yield* TestClock.adjust("10 minutes");
       yield* watch("again");
+      yield* reactor.sweep;
+      assert.deepEqual(yield* summaries, ["#13: new comments, stopped watching"]);
+
+      checkName = "integration";
+      yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
       assert.deepEqual(yield* summaries, [
         "#13: new comments, stopped watching",
