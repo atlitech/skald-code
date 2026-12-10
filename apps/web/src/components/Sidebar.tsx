@@ -592,19 +592,22 @@ function useSidebarThreads(input: {
   );
   const rootsInSection = (section: SidebarSection) =>
     grouping.roots.filter((thread) => sectionByThreadKey.get(threadShellKey(thread)) === section);
-  const partition = {
-    ...allPartition,
-    pinnedThreads: rootsInSection("pinned"),
-    activeThreads:
-      folderGroups !== null
-        ? sortWorkingThreadsBySend(rootsInSection("active"))
-        : workingShelfEnabled
-          ? sortInboxThreadsByReturn(rootsInSection("active"), allPartition.inboxReturnAt)
-          : sortActiveThreadsByOrderKey(rootsInSection("active")),
-    workingThreads: sortWorkingThreadsBySend(rootsInSection("working")),
-    snoozedThreads: rootsInSection("snoozed"),
-    settledThreads: rootsInSection("settled"),
-  };
+  const partition =
+    grouping.parentByChild.size === 0
+      ? allPartition
+      : {
+          ...allPartition,
+          pinnedThreads: rootsInSection("pinned"),
+          activeThreads:
+            folderGroups !== null
+              ? sortWorkingThreadsBySend(rootsInSection("active"))
+              : workingShelfEnabled
+                ? sortInboxThreadsByReturn(rootsInSection("active"), allPartition.inboxReturnAt)
+                : sortActiveThreadsByOrderKey(rootsInSection("active")),
+          workingThreads: sortWorkingThreadsBySend(rootsInSection("working")),
+          snoozedThreads: rootsInSection("snoozed"),
+          settledThreads: rootsInSection("settled"),
+        };
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
   const routeAncestors = new Set<string>();

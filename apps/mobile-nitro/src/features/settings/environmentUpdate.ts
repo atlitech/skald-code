@@ -1,6 +1,7 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  CLI_RELEASES_PAGE_URL,
+  cliReleaseRepository,
+  isForkReleaseVersion,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
 } from "@t3tools/shared/cliRelease";
@@ -34,23 +35,26 @@ const get = (url: string, accept: string) =>
 const findEnvironmentUpdate = Effect.fn("NitroSettings.findEnvironmentUpdate")(function* (
   currentVersion: string,
 ) {
-  const stable = cliReleaseChannelOf(currentVersion) === "stable";
+  const releasesUrl = `https://github.com/${cliReleaseRepository(currentVersion)}/releases`;
+  const stable =
+    cliReleaseChannelOf(currentVersion) === "stable" && !isForkReleaseVersion(currentVersion);
   const first = stable
     ? [
-        yield* get(`${CLI_RELEASES_PAGE_URL}/latest`, "application/json").pipe(
+        yield* get(`${releasesUrl}/latest`, "application/json").pipe(
           Effect.flatMap(HttpClientResponse.schemaBodyJson(Release)),
         ),
       ]
     : releasesFromFeed(
-        yield* get(`${CLI_RELEASES_PAGE_URL}.atom`, "application/atom+xml").pipe(
+        yield* get(`${releasesUrl}.atom`, "application/atom+xml").pipe(
           Effect.flatMap((response) => response.text),
         ),
       );
   let result = newerRelease(currentVersion, first);
   for (let page = 1; result === undefined; page++) {
-    const releases = yield* get(cliReleaseIndexPageUrl(page), "application/vnd.github+json").pipe(
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Array(Release))),
-    );
+    const releases = yield* get(
+      cliReleaseIndexPageUrl(page, currentVersion),
+      "application/vnd.github+json",
+    ).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Array(Release))));
     result = newerRelease(currentVersion, releases);
     if (releases.length < 100) break;
   }

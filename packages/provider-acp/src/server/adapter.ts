@@ -1336,6 +1336,8 @@ export function acpMcpContext(
     ...acpUserMcpServers(
       sourceServers.filter((server) => !isRouted(server)),
       resolveCommand,
+      proxiedServerNames,
+      exposure,
     ),
     ...sourceServers.filter(isRouted).map((server) => ({
       name: server.name,

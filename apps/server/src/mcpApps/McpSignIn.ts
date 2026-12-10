@@ -586,10 +586,14 @@ const make = Effect.gen(function* () {
       if (Option.isNone(mcpServerOAuth)) {
         return yield* fail(input.server, "OAuth callback tracking isn't available on this server.");
       }
+      const key = ownerKey(input);
+      const attempt = owners.get(key);
       const finished = yield* mcpServerOAuth.value.waitForFlow({
         serverName: input.server,
         flowId: input.flowId,
       });
+      if (attempt?.owner === "proxy" && owners.get(key) === attempt) owners.delete(key);
+      yield* restoreNotice(input.server);
       yield* refreshThreadSessionAfterSignIn(input.threadId, input.providerThreadId);
       return finished;
     },
