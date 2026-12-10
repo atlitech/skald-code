@@ -484,13 +484,15 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         );
 
-      // Off: no offered tool names groups, a direct call finds no tool, and a launch groups nothing.
+      // Parent nesting uses groupingParentThreadId independently of the Labs thread-groups feature.
       const whileOff = yield* offered(agent(false));
       assert.isTrue(whileOff.some((tool) => tool.name === "t3_thread_organize"));
       assert.deepEqual(
         whileOff
           .filter((tool) =>
-            /group/i.test(JSON.stringify([tool.name, tool.description, tool.inputSchema])),
+            /group(?!ingParentThreadId\b)/i.test(
+              JSON.stringify([tool.name, tool.description, tool.inputSchema]),
+            ),
           )
           .map((tool) => tool.name),
         [],
