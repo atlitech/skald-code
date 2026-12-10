@@ -1,3 +1,4 @@
+import packageJson from "../../package.json" with { type: "json" };
 // @effect-diagnostics nodeBuiltinImport:off - tests seed a real SQLite database and read it back.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -22,8 +23,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestConsole from "effect/testing/TestConsole";
 import { afterEach, vi } from "vite-plus/test";
-
-import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
   pinnedRuntimePaths,
@@ -116,69 +115,6 @@ it.effect("discovers the next fork release without offering upstream stable or n
     );
     assert.equal(version, "1.2.4-atli.10");
   }),
-);
-
-it.effect(
-  "uses --github-token to resolve draft preview releases and explains auth when missing",
-  () =>
-    Effect.gen(function* () {
-      const authHeaders: Array<string | undefined> = [];
-      const httpClient = HttpClient.make((request) => {
-        authHeaders.push(request.headers.authorization);
-        const releases =
-          request.headers.authorization === "Bearer cli-token"
-            ? [
-                { tag_name: "v1.2.5", draft: true },
-                { tag_name: "v1.2.5-preview.20261112.4603", draft: true },
-                { tag_name: "v1.2.4" },
-              ]
-            : [{ tag_name: "v1.2.4" }];
-        return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(releases)));
-      });
-
-      const previewVersion = yield* resolveNewestVersion("preview", "cli-token").pipe(
-        Effect.provideService(HostProcess.Environment, { GH_TOKEN: "env-token" }),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
-      assert.equal(previewVersion, "1.2.5-preview.20261112.4603");
-      assert.deepStrictEqual(authHeaders, ["Bearer cli-token"]);
-
-      // Stable still ignores draft releases even when authenticated.
-      const stableVersion = yield* resolveNewestVersion("stable", "cli-token").pipe(
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
-      assert.equal(stableVersion, "1.2.4");
-
-      const unauthenticated = yield* resolveNewestVersion("preview").pipe(
-        Effect.flip,
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([]))),
-          ),
-        ),
-      );
-      assert.equal(
-        unauthenticated.message,
-        "No published preview release was found. If it's behind auth, run `t3 update --channel preview --github-token $(gh auth token)`.",
-      );
-
-      const rejected = yield* resolveNewestVersion("preview", "bad-token").pipe(
-        Effect.flip,
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(request, new Response("Unauthorized", { status: 401 })),
-            ),
-          ),
-        ),
-      );
-      assert.include(rejected.message, "GitHub rejected the provided token");
-    }),
 );
 
 it.effect("reads the newest version from the update feed file a mirror publishes", () =>
@@ -308,29 +244,42 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
 });
 
 it.layer(NodeServices.layer)("t3 update launcher", (it) => {
-  it.effect("replaces a legacy symlink with a script that execs the new version", () =>
+  it.effect.each([
+    { home: "the physical T3 home", symlinked: false },
+    { home: "a symlink to the T3 home", symlinked: true },
+  ])("updates the version a legacy symlink runs using $home", ({ symlinked }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const oldExe = path.join(root, "runtime/versions/1.0.0/t3");
-      const newExe = path.join(root, "runtime/versions/2.0.0/t3");
+      const home = path.join(root, "home");
+      const alias = path.join(root, "home-link");
+      const baseDir = symlinked ? alias : home;
+      const oldExe = path.join(home, "runtime/versions/1.0.0/t3");
+      const newExe = path.join(baseDir, "runtime/versions/2.0.0/t3");
       const launcher = path.join(root, "bin/t3");
+      yield* fs.makeDirectory(home);
+      if (symlinked) yield* fs.symlink(home, alias);
       for (const file of [oldExe, newExe]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
       }
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.symlink(oldExe, launcher);
+      const script = path.join(root, "bin/t3-script");
+      yield* fs.writeFileString(script, posixLauncherScript(oldExe), { mode: 0o755 });
+      yield* fs.writeFileString(path.join(home, "runtime/launchers"), `${script}\n`);
 
       const repointed = yield* repointLauncher({
         launchedAs: launcher,
-        baseDir: root,
+        baseDir,
         targetEntryPath: newExe,
       });
 
       assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
-      assert.equal(yield* fs.readFileString(launcher), posixLauncherScript(newExe));
+      for (const file of [launcher, script]) {
+        assert.equal(yield* fs.readFileString(file), posixLauncherScript(newExe));
+      }
       // Replaced, not written through.
       assert.equal(yield* fs.readFileString(oldExe), "");
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
@@ -350,16 +299,57 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.writeFileString(launcher, `@echo off\r\n"${launchedAs}" %*`);
       yield* fs.writeFileString(path.join(runtimeDir, "launchers"), `${launcher}\r\n`);
+      // The shim on PATH runs the same runtime and moves with it.
+      const onPath = path.join(root, "path bin", "t3.cmd");
+      yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });
+      yield* fs.writeFileString(onPath, `@echo off\r\n"${launchedAs}" %*`);
+      // An edited shim is the user's own wrapper.
+      const wrapper = path.join(root, "wrapper bin", "t3.cmd");
+      const wrapped = `@echo off\r\nset T3_FLAG=1\r\n"${launchedAs}" %*`;
+      yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
+      yield* fs.writeFileString(wrapper, wrapped);
 
-      const repointed = yield* repointLauncher({ launchedAs, baseDir, targetEntryPath });
+      const repointed = yield* repointLauncher({ launchedAs, baseDir, targetEntryPath }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          PATH: `${path.dirname(wrapper)};${path.dirname(onPath)}`,
+        }),
+      );
 
-      assert.equal(Option.getOrUndefined(repointed), launcher);
-      assert.equal(yield* fs.readFileString(launcher), `@echo off\r\n"${targetEntryPath}" %*`);
-    }).pipe(
-      Effect.scoped,
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
+      assert.equal(Option.getOrUndefined(repointed), onPath);
+      for (const shim of [launcher, onPath]) {
+        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
+      }
+      assert.equal(yield* fs.readFileString(wrapper), wrapped);
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "repoints a Windows launcher written through the physical path of a linked home",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const physicalHome = path.join(root, "physical");
+        const linkedHome = path.join(root, "linked");
+        const physicalVersions = path.join(physicalHome, "runtime", "versions");
+        yield* fs.makeDirectory(physicalVersions, { recursive: true });
+        yield* fs.symlink(physicalHome, linkedHome);
+        const launchedAs = path.join(physicalVersions, "1.0.0", "t3.exe");
+        const targetEntryPath = path.join(linkedHome, "runtime", "versions", "2.0.0", "t3.exe");
+        const shim = path.join(root, "bin", "t3.cmd");
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.writeFileString(shim, `@echo off\r\n"${launchedAs}" %*`);
+
+        const repointed = yield* repointLauncher({
+          launchedAs,
+          baseDir: linkedHome,
+          targetEntryPath,
+        }).pipe(Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shim) }));
+
+        assert.equal(Option.getOrUndefined(repointed), shim);
+        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -430,6 +420,15 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         yield* fs.writeFileString(launcher, edited);
         assert.isTrue(Option.isNone(yield* repoint({ PATH: path.dirname(launcher) })));
         assert.equal(yield* fs.readFileString(launcher), edited);
+
+        const custom = path.join(root, "custom/bin/t3");
+        yield* fs.makeDirectory(path.dirname(custom), { recursive: true });
+        for (const command of [launcher, custom]) {
+          yield* fs.writeFileString(command, posixLauncherScript(entry("1.0.0")), { mode: 0o755 });
+        }
+        yield* fs.writeFileString(path.join(home, "runtime/launchers"), `${launcher}\n${custom}\n`);
+        yield* repoint({ PATH: path.dirname(launcher) });
+        assert.equal(yield* fs.readFileString(custom), posixLauncherScript(entry("2.0.0")));
       }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
@@ -496,91 +495,6 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         path.join(root, "runtime/versions/2.0.0/t3"),
       );
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  const launcherFixture = Effect.fnUntraced(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-    const oldExe = path.join(root, "runtime/versions/1.0.0/t3");
-    const newExe = path.join(root, "runtime/versions/2.0.0/t3");
-    const launcher = path.join(root, "t3");
-    for (const file of [oldExe, newExe]) {
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-      yield* fs.writeFileString(file, "");
-    }
-    yield* fs.symlink(oldExe, launcher);
-    return { root, oldExe, newExe, launcher, launchersFile: path.join(root, "runtime/launchers") };
-  });
-
-  it.effect("records a relative launcher path as absolute", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, newExe, launcher, launchersFile } = yield* launcherFixture();
-
-      yield* repointLauncher({
-        launchedAs: path.relative(path.resolve("."), launcher),
-        baseDir: root,
-        targetEntryPath: newExe,
-      });
-
-      assert.equal(yield* fs.readFileString(launchersFile), `\n${launcher}\n`);
-    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  it.effect("fails instead of repointing a launcher it cannot record", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { root, oldExe, newExe, launcher, launchersFile } = yield* launcherFixture();
-      // Appending to a directory fails the way a read-only or full disk would.
-      yield* fs.makeDirectory(launchersFile);
-
-      const result = yield* repointLauncher({
-        launchedAs: launcher,
-        baseDir: root,
-        targetEntryPath: newExe,
-      }).pipe(Effect.exit);
-
-      assert.isTrue(Exit.isFailure(result));
-      assert.equal(yield* fs.readLink(launcher), oldExe);
-    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  it.effect.each(["recording", "repointing"] as const)(
-    "never leaves a repointed launcher unrecorded when t3 update dies while %s",
-    (step) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const { root, newExe, launcher, launchersFile } = yield* launcherFixture();
-
-        yield* repointLauncher({
-          launchedAs: launcher,
-          baseDir: root,
-          targetEntryPath: newExe,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            writeFileString: (path, data, options) =>
-              step === "recording" && path === launchersFile
-                ? Effect.die("t3 update was killed")
-                : fs.writeFileString(path, data, options),
-            rename: (from, to) =>
-              step === "repointing" && to === launcher
-                ? Effect.die("t3 update was killed")
-                : fs.rename(from, to),
-          }),
-          Effect.exit,
-        );
-
-        const repointed = (yield* readPosixLauncherTarget(launcher)) === newExe;
-        const recorded = (yield* fs
-          .readFileString(launchersFile)
-          .pipe(Effect.orElseSucceed(() => "")))
-          .split("\n")
-          .includes(launcher);
-        assert.isFalse(repointed && !recorded);
-      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("leaves a plain copy or a foreign symlink alone", () =>

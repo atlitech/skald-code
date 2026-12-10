@@ -56,7 +56,10 @@ export function nestThreadListItems(input: {
     for (const item of items) {
       if (item.type !== "v2-thread") {
         rows.push(
-          parentKey === undefined || item.type === "v2-pending"
+          parentKey === undefined ||
+            item.type === "v2-pending" ||
+            item.type === "v2-project-folder" ||
+            item.type === "v2-project-folder-more"
             ? item
             : { ...item, key: `${parentKey}:${item.type}`, depth, groupingParentKey: parentKey },
         );

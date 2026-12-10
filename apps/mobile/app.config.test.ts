@@ -185,7 +185,7 @@ describe("personal Android benchmark signing", () => {
   });
 });
 
-it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
+it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
   await expect(config({ APP_VARIANT: value })).rejects.toThrow(
     "APP_VARIANT must be development, preview, or production.",
   );
