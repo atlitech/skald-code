@@ -189,6 +189,7 @@ export function useThreadListV2(input: {
   readonly now: string;
   readonly pendingOrder: LayoutInput["pendingOrder"];
   readonly shelfPreferencesLoaded: boolean;
+  readonly toggledGroupKeys?: ReadonlySet<string>;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
@@ -400,6 +401,7 @@ export function useThreadListV2(input: {
         snoozedShelfExpanded: input.snoozedShelfExpanded,
         settledShelfExpanded: input.settledShelfExpanded,
         selectedThreadKey: selectedRootThreadKey,
+        toggledGroupKeys: input.toggledGroupKeys,
         isListedSettled: isListed,
         unloadedSettledCount: unloadedCount(
           threads.filter(
@@ -437,6 +439,7 @@ export function useThreadListV2(input: {
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,
       selectedRootThreadKey,
+      input.toggledGroupKeys,
       isListed,
       unloadedCount,
       scopes,
@@ -494,6 +497,7 @@ export function useThreadListV2(input: {
       queuedThreadKeys: input.queuedThreadKeys,
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
+      groupHeadings: layout.groupHeadings,
       resolve: messages,
     });
   }, [
@@ -529,6 +533,7 @@ export function useThreadListV2(input: {
               snoozeEnvironmentIds: input.snoozeEnvironmentIds,
               queuedThreadKeys: input.queuedThreadKeys,
               selectedThreadKey: input.selectedThreadKey,
+              toggledGroupKeys: input.toggledGroupKeys,
               isWorking: inboxIsWorking,
               groupSections,
               inboxReturnAt: inboxReturnedAt,
@@ -556,6 +561,7 @@ export function useThreadListV2(input: {
       input.snoozeEnvironmentIds,
       input.queuedThreadKeys,
       input.selectedThreadKey,
+      input.toggledGroupKeys,
       input.now,
       inboxIsWorking,
       groupSections,

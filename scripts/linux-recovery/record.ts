@@ -231,7 +231,7 @@ export const recordProblems = (record: RecoveryRecord): Array<string> => {
 
 export class RecoveryRecordRefusedError extends Schema.TaggedError<RecoveryRecordRefusedError>()(
   "RecoveryRecordRefusedError",
-  { detail: Schema.String },
+  { cause: Schema.optionalKey(Schema.Defect()), detail: Schema.String },
 ) {
   override get message(): string {
     return `No recovery record: ${this.detail}`;
@@ -262,7 +262,7 @@ export const buildRecoveryRecord = Effect.fn("buildRecoveryRecord")(function* (
   }
   const json = yield* encodeRecordJson(record).pipe(
     Effect.mapError(
-      () => new RecoveryRecordRefusedError({ detail: "the record does not encode." }),
+      (cause) => new RecoveryRecordRefusedError({ cause, detail: "the record does not encode." }),
     ),
   );
   return { record, json: `${json}\n` };

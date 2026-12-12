@@ -18,6 +18,7 @@ const APP_GROUP = `group.${PERSONAL_IOS_BUNDLE_ID}`;
 type Plist = Readonly<Record<string, unknown>>;
 
 export class IosIdentityError extends Schema.TaggedError<IosIdentityError>()("IosIdentityError", {
+  cause: Schema.optionalKey(Schema.Defect()),
   problems: Schema.Array(Schema.String),
 }) {
   override get message(): string {
@@ -119,7 +120,9 @@ const decodePlistJson = Schema.decodeUnknownEffect(
 const readPlistJson = Effect.fn("readPlistJson")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
   return yield* decodePlistJson(yield* fs.readFileString(path)).pipe(
-    Effect.mapError(() => new IosIdentityError({ problems: [`'${path}' is not a JSON object.`] })),
+    Effect.mapError(
+      (cause) => new IosIdentityError({ cause, problems: [`'${path}' is not a JSON object.`] }),
+    ),
   );
 });
 

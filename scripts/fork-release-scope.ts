@@ -26,7 +26,7 @@ import { validateMobileIntent } from "./lib/fork-mobile-release-model.ts";
 
 export class ReleaseScopeError extends Schema.TaggedError<ReleaseScopeError>()(
   "ReleaseScopeError",
-  { detail: Schema.String },
+  { cause: Schema.optionalKey(Schema.Defect()), detail: Schema.String },
 ) {
   override get message(): string {
     return `The release's verification scope does not hold: ${this.detail}`;
@@ -198,7 +198,11 @@ export const printReleaseScope = Effect.fn("printReleaseScope")(function* (optio
   const read = (file: string) =>
     fs
       .readFileString(file)
-      .pipe(Effect.mapError(() => new ReleaseScopeError({ detail: `cannot read ${file}.` })));
+      .pipe(
+        Effect.mapError(
+          (cause) => new ReleaseScopeError({ cause, detail: `cannot read ${file}.` }),
+        ),
+      );
   const lines = yield* readReleaseScope({
     manifestJson: yield* read(options.manifest),
     admissionJson: yield* read(options.admission),

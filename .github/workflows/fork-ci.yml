@@ -65,16 +65,8 @@ jobs:
           restore-keys: |
             fork-vite-task-v1-ubuntu-2404-${{ runner.arch }}-${{ inputs.runner-profile == 'github' && 'github' || 'blacksmith' }}-static-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}-
 
-      - name: Lint and format
-        run: vp check
-
-      - name: Typecheck
-        id: typecheck
-        run: vpr typecheck
-
-      - name: Typecheck failure details
-        if: failure() && steps.typecheck.outcome == 'failure'
-        run: vp run --last-details
+      - name: Lint, format, and typecheck
+        run: vp run check
 
       - name: Save task results
         if: success() && (github.event_name != 'workflow_dispatch' || inputs.use-cache) && steps.task_cache.outputs.cache-hit != 'true'

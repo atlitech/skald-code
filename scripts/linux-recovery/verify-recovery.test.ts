@@ -1,6 +1,6 @@
 import * as Layer from "effect/Layer";
 import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
-// @effect-diagnostics nodeBuiltinImport:off - Builds a drilled home from the committed fixture database.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a drilled home from the committed fixture database.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

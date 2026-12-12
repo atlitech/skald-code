@@ -157,73 +157,71 @@ export function buildThreadActionMenu(
             title: resolve(msg({ context: "verb, thread action" })`Settle`),
             image: "checkmark",
           };
-  const actions = layoutThreadListV2RowMenuActions(
+  const direct: MenuAction[] = [
+    ...(state.branch
+      ? [
+          {
+            id: "new-thread-on-branch",
+            title: getThreadListV2NewBranchMenuTitle(state.branch, resolve),
+            image: "square.and.pencil",
+          },
+        ]
+      : []),
+    { id: "copy-thread", title: resolve(msg("Copy thread")), image: "text.bubble" },
+    { id: "copy-thread-id", title: resolve(msg("Copy thread ID")), image: "doc.on.doc" },
+    lifecycle,
+    ...(state.settlementSupported &&
+    !state.settled &&
+    !state.snoozed &&
+    state.snoozeSupported &&
+    state.snoozable
+      ? [
+          {
+            id: "snooze",
+            title: resolve(msg({ context: "verb, thread action" })`Snooze`),
+            image: "clock",
+            subactions: buildThreadSnoozeMenuActions(state.snoozePresets, resolve),
+          },
+        ]
+      : []),
+  ];
+  const secondary: MenuAction[] = [
+    ...title,
+    ...(state.grouping
+      ? [
+          {
+            id: "group-thread",
+            title: resolve(msg("Move under thread…")),
+            image: "folder",
+            attributes: { disabled: !state.grouping.canMove },
+          },
+          ...(state.grouping.hasParent
+            ? [
+                {
+                  id: "ungroup-thread",
+                  title: resolve(msg("Move to top level")),
+                  image: "arrow.up",
+                  attributes: { disabled: !state.grouping.canMove },
+                },
+              ]
+            : []),
+        ]
+      : []),
+    ...autoSettle,
+    ...(lifecycle.id === "archive" ? [] : [archive]),
     {
-      nested: state.nested,
-      direct: [
-        ...(state.branch
-          ? [
-              {
-                id: "new-thread-on-branch",
-                title: getThreadListV2NewBranchMenuTitle(state.branch, resolve),
-                image: "square.and.pencil",
-              },
-            ]
-          : []),
-        { id: "copy-thread", title: resolve(msg("Copy thread")), image: "text.bubble" },
-        { id: "copy-thread-id", title: resolve(msg("Copy thread ID")), image: "doc.on.doc" },
-        lifecycle,
-        ...(state.settlementSupported &&
-        !state.settled &&
-        !state.snoozed &&
-        state.snoozeSupported &&
-        state.snoozable
-          ? [
-              {
-                id: "snooze",
-                title: resolve(msg({ context: "verb, thread action" })`Snooze`),
-                image: "clock",
-                subactions: buildThreadSnoozeMenuActions(state.snoozePresets, resolve),
-              },
-            ]
-          : []),
-      ],
-      reorder,
-      pin,
-      secondary: [
-        ...title,
-        ...(state.grouping
-          ? [
-              {
-                id: "group-thread",
-                title: resolve(msg("Move under thread…")),
-                image: "folder",
-                attributes: { disabled: !state.grouping.canMove },
-              },
-              ...(state.grouping.hasParent
-                ? [
-                    {
-                      id: "ungroup-thread",
-                      title: resolve(msg("Move to top level")),
-                      image: "arrow.up",
-                      attributes: { disabled: !state.grouping.canMove },
-                    },
-                  ]
-                : []),
-            ]
-          : []),
-        ...autoSettle,
-        ...(lifecycle.id === "archive" ? [] : [archive]),
-        {
-          id: "delete",
-          title: resolve(msg({ context: "verb, thread action" })`Delete`),
-          image: "trash",
-          attributes: { destructive: true },
-        },
-      ],
+      id: "delete",
+      title: resolve(msg({ context: "verb, thread action" })`Delete`),
+      image: "trash",
+      attributes: { destructive: true },
     },
-    resolve,
-  );
+  ];
+  const actions = state.nested
+    ? layoutThreadListV2RowMenuActions(
+        { direct: [...direct, ...pin], organize: reorder, secondary },
+        resolve,
+      )
+    : [...direct, ...reorder, ...pin, ...secondary];
   const withPermissions = (items: MenuAction[]): MenuAction[] =>
     items.map((item) => ({
       ...item,

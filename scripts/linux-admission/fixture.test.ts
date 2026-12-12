@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads the committed fixture database and recording.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the committed fixture database and recording.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

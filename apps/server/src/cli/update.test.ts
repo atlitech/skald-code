@@ -1,5 +1,5 @@
 import packageJson from "../../package.json" with { type: "json" };
-// @effect-diagnostics nodeBuiltinImport:off - tests seed a real SQLite database and read it back.
+// oxlint-disable effecttsgo/node-builtin-import -- tests seed a real SQLite database and read it back.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
@@ -344,6 +344,36 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         const repointed = yield* repointLauncher({
           launchedAs,
           baseDir: linkedHome,
+          targetEntryPath,
+        }).pipe(Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shim) }));
+
+        assert.equal(Option.getOrUndefined(repointed), shim);
+        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "repoints a Windows launcher that names the home through a link",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const physicalHome = path.join(root, "physical");
+        const linkedHome = path.join(root, "linked");
+        const physicalVersions = path.join(physicalHome, "runtime", "versions");
+        yield* fs.makeDirectory(path.join(physicalVersions, "1.0.0"), { recursive: true });
+        yield* fs.writeFileString(path.join(physicalVersions, "1.0.0", "t3.exe"), "");
+        yield* fs.symlink(physicalHome, linkedHome);
+        const launchedAs = path.join(linkedHome, "runtime", "versions", "1.0.0", "t3.exe");
+        const targetEntryPath = path.join(physicalVersions, "2.0.0", "t3.exe");
+        const shim = path.join(root, "bin", "t3.cmd");
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.writeFileString(shim, `@echo off\r\n"${launchedAs}" %*`);
+
+        const repointed = yield* repointLauncher({
+          launchedAs,
+          baseDir: physicalHome,
           targetEntryPath,
         }).pipe(Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shim) }));
 
@@ -927,10 +957,10 @@ const failureReason = (exit: Exit.Exit<unknown, unknown>) =>
 it.layer(NodeServices.layer)("t3 update admission and preflight", (it) => {
   it.effect("installs an official version without asking for an admission record", () =>
     Effect.gen(function* () {
-      const run = yield* runFakeUpdate({ version: `${nextVersion(1)}` });
+      const run = yield* runFakeUpdate({ version: nextVersion(1) });
       assert.equal(run.exit._tag, "Success");
       assert.isFalse(run.requests.some((url) => url.endsWith("/ADMISSION.json")));
-      assert.deepEqual(run.published, [`${nextVersion(1)}`]);
+      assert.deepEqual(run.published, [nextVersion(1)]);
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer)),
   );
 
@@ -1007,7 +1037,7 @@ it.layer(NodeServices.layer)("t3 update admission and preflight", (it) => {
 
   it.effect("refuses a version whose preflight cannot migrate the database", () =>
     Effect.gen(function* () {
-      const run = yield* runFakeUpdate({ version: `${nextVersion(1)}`, preflight: "blocked" });
+      const run = yield* runFakeUpdate({ version: nextVersion(1), preflight: "blocked" });
       assert.include(
         failureReason(run.exit),
         `Not switching to t3@${nextVersion(1)}: migration failed`,
@@ -1052,7 +1082,7 @@ it.layer(NodeServices.layer)("t3 update admission and preflight", (it) => {
     "refuses an upgrade whose preflight does not answer (%s)",
     (preflight) =>
       Effect.gen(function* () {
-        const upgrade = yield* runFakeUpdate({ version: `${nextVersion(1)}`, preflight });
+        const upgrade = yield* runFakeUpdate({ version: nextVersion(1), preflight });
         assert.equal(upgrade.exit._tag, "Failure");
         assert.deepEqual(upgrade.published, []);
         assert.deepEqual(upgrade.warnings, []);
