@@ -20,7 +20,7 @@ import { validateMobileIntent } from "./lib/fork-mobile-release-model.ts";
 
 export class ReleaseNotesError extends Schema.TaggedError<ReleaseNotesError>()(
   "ReleaseNotesError",
-  { detail: Schema.String },
+  { cause: Schema.optionalKey(Schema.Defect()), detail: Schema.String },
 ) {
   override get message(): string {
     return `Cannot write the release notes: ${this.detail}`;
@@ -124,7 +124,9 @@ export const writeReleaseNotes = Effect.fn("writeReleaseNotes")(function* (optio
 }) {
   const fs = yield* FileSystem.FileSystem;
   const manifest = yield* fs.readFileString(options.manifest).pipe(
-    Effect.mapError(() => new ReleaseNotesError({ detail: `cannot read ${options.manifest}.` })),
+    Effect.mapError(
+      (cause) => new ReleaseNotesError({ cause, detail: `cannot read ${options.manifest}.` }),
+    ),
     Effect.flatMap((text) =>
       decodeReleaseManifestJson(text).pipe(
         Effect.mapError(

@@ -1,4 +1,3 @@
-// @effect-diagnostics globalJsonInEffect:off
 import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
 
 const DEFERRED_PROXY_MAX_DIRECT_TOOLS = 16;

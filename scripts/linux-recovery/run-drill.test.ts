@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off - Drives run-drill.sh against a fake release server; the stub t3 it serializes into each archive runs outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date -- Drives run-drill.sh against a fake release server; the stub t3 it serializes into each archive runs outside Effect.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

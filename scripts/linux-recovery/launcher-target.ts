@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - also invoked directly by the recovery verifier's shell script.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- also invoked directly by the recovery verifier's shell script.
 import * as NodeFS from "node:fs";
 
 export function readLauncherTarget(launcher: string): string | undefined {

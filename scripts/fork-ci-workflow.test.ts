@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads CI workflows and executes the aggregate gate.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads CI workflows and executes the aggregate gate.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -117,8 +117,7 @@ describe("fork CI workflow", () => {
     expect(server).toMatch(/shard: \[1, 2\]/);
     expect(server).toMatch(/--shard \$\{\{ matrix\.shard \}\}\/2/);
     expect(server).toContain("fail-fast: false");
-    expect(job("static").join("\n")).toMatch(/run: vp check\n/);
-    expect(job("static").join("\n")).toMatch(/run: vpr typecheck(?:\n|$)/);
+    expect(job("static").join("\n")).toMatch(/run: vp run check(?:\n|$)/);
   });
 
   it("tests the web client as releases build it", () => {

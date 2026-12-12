@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests read files and modes directly.
+// oxlint-disable effecttsgo/node-builtin-import -- tests read files and modes directly.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
@@ -730,10 +730,9 @@ it.layer(NodeServices.layer)("recovery point", (it) => {
       // Both found the lock stale before either takes it over.
       yield* Effect.forEach(takers, ({ stale }) => Deferred.await(stale));
       const outcomes = together
-        ? yield* Effect.gen(function* () {
-            yield* Effect.forEach(takers, ({ resume }) => Deferred.succeed(resume, undefined));
-            return yield* Effect.forEach(takers, ({ attempted }) => Deferred.await(attempted));
-          })
+        ? yield* Effect.forEach(takers, ({ resume }) => Deferred.succeed(resume, undefined)).pipe(
+            Effect.andThen(Effect.forEach(takers, ({ attempted }) => Deferred.await(attempted))),
+          )
         : // The first finishes its takeover before the second goes on.
           yield* Effect.forEach(takers, ({ resume, attempted }) =>
             Deferred.succeed(resume, undefined).pipe(Effect.andThen(Deferred.await(attempted))),

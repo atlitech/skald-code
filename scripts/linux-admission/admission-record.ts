@@ -47,7 +47,7 @@ const encodeRecordJson = Schema.encodeEffect(Schema.fromJsonString(AdmissionReco
 
 export class AdmissionRefusedError extends Schema.TaggedError<AdmissionRefusedError>()(
   "AdmissionRefusedError",
-  { detail: Schema.String },
+  { cause: Schema.optionalKey(Schema.Defect()), detail: Schema.String },
 ) {
   override get message(): string {
     return `Not admitted: ${this.detail}`;
@@ -108,7 +108,9 @@ export const buildAdmissionRecord = Effect.fn("buildAdmissionRecord")(function* 
     checks: input.checks.map(({ name, passed, detail }) => ({ name, passed, detail })),
   };
   const json = yield* encodeRecordJson(record).pipe(
-    Effect.mapError(() => new AdmissionRefusedError({ detail: "the record does not encode." })),
+    Effect.mapError(
+      (cause) => new AdmissionRefusedError({ cause, detail: "the record does not encode." }),
+    ),
   );
   return { record, json: `${json}\n` };
 });

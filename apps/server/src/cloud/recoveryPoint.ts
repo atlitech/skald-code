@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or synchronous SQLite client.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest or synchronous SQLite client.
 import * as NodeCrypto from "node:crypto";
 import * as NodeSqlite from "node:sqlite";
 

@@ -14,9 +14,7 @@ const PERSONAL_ANDROID_PACKAGE = "tech.atli.skaldcode";
 
 export class AndroidConfigError extends Schema.TaggedError<AndroidConfigError>()(
   "AndroidConfigError",
-  {
-    problems: Schema.Array(Schema.String),
-  },
+  { cause: Schema.optionalKey(Schema.Defect()), problems: Schema.Array(Schema.String) },
 ) {
   override get message(): string {
     return `The personal Android app's public config is incomplete: ${this.problems.join(" ")}`;
@@ -80,7 +78,8 @@ const command = Command.make(
       const text = yield* fs.readFileString(options.config);
       const config = yield* decodeConfigJson(text).pipe(
         Effect.mapError(
-          () => new AndroidConfigError({ problems: [`'${options.config}' is not JSON.`] }),
+          (cause) =>
+            new AndroidConfigError({ cause, problems: [`'${options.config}' is not JSON.`] }),
         ),
       );
       const checked = yield* checkAndroidConfig(config);

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads committed aapt and apksigner fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads committed aapt and apksigner fixtures.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";

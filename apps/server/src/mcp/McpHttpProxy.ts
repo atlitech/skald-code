@@ -1,4 +1,4 @@
-// @effect-diagnostics globalJsonInEffect:off
+// oxlint-disable effecttsgo/global-json-in-effect -- These MCP messages have opaque JSON payloads.
 import {
   mcpServerVariableRecord,
   type ProviderInstanceId,

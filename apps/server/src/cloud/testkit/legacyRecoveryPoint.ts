@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Hashes legacy fixture snapshots.
+// oxlint-disable effecttsgo/node-builtin-import -- Hashes legacy fixture snapshots.
 import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

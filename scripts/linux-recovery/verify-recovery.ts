@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import * as Layer from "effect/Layer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no SQLite client; a copied database is read with node:sqlite.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no SQLite client; a copied database is read with node:sqlite.
 
 // Independently re-observe the uploaded drilled home, prior runtime and displaced work.
 // RECOVERY.json is a claim, not evidence; any failed or incomplete observation fails verification.

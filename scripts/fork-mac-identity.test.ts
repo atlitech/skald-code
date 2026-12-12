@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads committed Info.plist and codesign fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads committed Info.plist and codesign fixtures.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";

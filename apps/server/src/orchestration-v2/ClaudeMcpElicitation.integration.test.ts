@@ -31,6 +31,9 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
+const layerAdapterTest = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 const modelSelection = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-sonnet-4-6",
@@ -50,7 +53,7 @@ it.effect.each([
       const cwd = yield* checkpointWorkspace("claude-mcp-elicitation");
       const sdkMessages = yield* Queue.unbounded<SDKMessage>();
       const callback = yield* Deferred.make<OnElicitation>();
-      // @effect-diagnostics-next-line abortControllerInEffect:off - The fixture drives SDK cancellation independently of the test fiber.
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The fixture drives SDK cancellation independently of the test fiber.
       const sdkAbort = new AbortController();
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: modelSelection.instanceId,
@@ -320,16 +323,7 @@ it.effect.each([
           ),
         ),
       );
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(layerAdapterTest)),
   ),
 );
 
@@ -341,7 +335,7 @@ it.effect.each(["answer", "dismiss"] as const)(
         const cwd = yield* checkpointWorkspace("claude-mcp-elicitation-form");
         const sdkMessages = yield* Queue.unbounded<SDKMessage>();
         const callback = yield* Deferred.make<OnElicitation>();
-        // @effect-diagnostics-next-line abortControllerInEffect:off - The fixture owns the SDK signal.
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The fixture owns the SDK signal.
         const sdkAbort = new AbortController();
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: modelSelection.instanceId,
@@ -518,15 +512,6 @@ it.effect.each(["answer", "dismiss"] as const)(
             ),
           ),
         );
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(layerAdapterTest)),
     ),
 );

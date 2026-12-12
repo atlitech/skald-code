@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads the committed fixtures and recording.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the committed fixtures and recording.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { NodeHttpServer, NodeServices } from "@effect/platform-node";

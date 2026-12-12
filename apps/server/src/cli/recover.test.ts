@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests build real SQLite databases.
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -249,14 +248,12 @@ const recover = Effect.fn("test.recover")(function* (
     Effect.provideService(HostProcess.WorkingDirectory, home.root),
     Effect.provideService(HostProcess.Environment, { PATH: "" }),
   );
-  const exit = options.interruptAfterStop
-    ? yield* Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(program);
-        yield* Deferred.await(stopped);
-        yield* Fiber.interrupt(fiber);
-        return yield* Fiber.await(fiber);
-      })
-    : yield* Effect.exit(program);
+  const fiber = yield* Effect.forkChild(program);
+  if (options.interruptAfterStop) {
+    yield* Deferred.await(stopped);
+    yield* Fiber.interrupt(fiber);
+  }
+  const exit = yield* Fiber.await(fiber);
   const logs = (yield* TestConsole.logLines).slice(logsBefore);
   const errors = (yield* TestConsole.errorLines).slice(errorsBefore);
   return { exit, events, logs, errors };

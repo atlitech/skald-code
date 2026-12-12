@@ -50,6 +50,7 @@ import {
   markThreadUnread,
   mergeThreadBack,
   promoteQueuedRun,
+  reorderQueuedRun,
   resumeThreadQueue,
   retryWorkspacePreparation,
   linkThreadPullRequest,
@@ -286,8 +287,9 @@ export function createThreadEnvironmentAtoms<R, E>(
         const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
         const config = yield* getInitialServerConfig().pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new EnvironmentRpcUnavailableError({
+                cause,
                 environmentId: supervisor.target.environmentId,
                 message: "Could not read this environment's capabilities.",
               }),
@@ -564,6 +566,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     cancelQueuedRun: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:cancel-queued-run",
       execute: cancelQueuedRun,
+      scheduler,
+      concurrency,
+    }),
+    reorderQueuedRun: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:reorder-queued-run",
+      execute: reorderQueuedRun,
       scheduler,
       concurrency,
     }),

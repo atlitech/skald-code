@@ -61,7 +61,9 @@ export function nestThreadListItems(input: {
             item.type === "v2-project-folder" ||
             item.type === "v2-project-folder-more"
             ? item
-            : { ...item, key: `${parentKey}:${item.type}`, depth, groupingParentKey: parentKey },
+            : item.type === "v2-group"
+              ? { ...item, key: `${parentKey}:${item.key}` }
+              : { ...item, key: `${parentKey}:${item.type}`, depth, groupingParentKey: parentKey },
         );
         continue;
       }

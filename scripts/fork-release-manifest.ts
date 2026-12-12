@@ -154,9 +154,7 @@ const decodeAdmission = Schema.decodeEffect(AdmissionRecordJson);
 
 export class ReleaseManifestError extends Schema.TaggedError<ReleaseManifestError>()(
   "ReleaseManifestError",
-  {
-    detail: Schema.String,
-  },
+  { cause: Schema.optionalKey(Schema.Defect()), detail: Schema.String },
 ) {
   override get message(): string {
     return `Cannot build the release manifest: ${this.detail}`;
@@ -328,7 +326,9 @@ export const buildReleaseManifest = Effect.fn("buildReleaseManifest")(function* 
     ...(input.mobile ? { mobile: input.mobile } : {}),
   };
   const manifestJson = yield* encodeManifestJson(manifest).pipe(
-    Effect.mapError(() => new ReleaseManifestError({ detail: "the manifest does not encode." })),
+    Effect.mapError(
+      (cause) => new ReleaseManifestError({ cause, detail: "the manifest does not encode." }),
+    ),
   );
   return {
     manifest,
@@ -424,7 +424,7 @@ export const writeReleaseManifest = Effect.fn("writeReleaseManifest")(function* 
 
   const admission = yield* fs.readFileString(options.admission).pipe(
     Effect.mapError(
-      () => new ReleaseManifestError({ detail: `cannot read ${options.admission}.` }),
+      (cause) => new ReleaseManifestError({ cause, detail: `cannot read ${options.admission}.` }),
     ),
     Effect.flatMap(decodeAdmissionJson),
   );
@@ -445,7 +445,8 @@ export const writeReleaseManifest = Effect.fn("writeReleaseManifest")(function* 
     ? yield* fs.readFileString(options.mobileIntent).pipe(
         Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(MobileReleaseIntent))),
         Effect.mapError(
-          () => new ReleaseManifestError({ detail: "cannot decode mobile release intent." }),
+          (cause) =>
+            new ReleaseManifestError({ cause, detail: "cannot decode mobile release intent." }),
         ),
       )
     : undefined;

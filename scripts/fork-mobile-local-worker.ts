@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - EAS local worker boundary forwards its secret envelope only in memory.
+// oxlint-disable effecttsgo/node-builtin-import -- EAS local worker boundary forwards its secret envelope only in memory.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeProcess from "node:process";

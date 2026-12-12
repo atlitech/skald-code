@@ -83,7 +83,9 @@ export const recoverCommand = Command.make("recover", {
           BootService.layer({ baseDir: config.baseDir, logsDir: config.logsDir, cliVersion }),
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, FetchHttpClient.layer),
+          Layer.merge(CliService.layer(config), ProcessRunner.layer).pipe(
+            Layer.provideMerge(FetchHttpClient.layer),
+          ),
         ),
       );
     }),
@@ -308,45 +310,42 @@ export const runRecover = Effect.fn("cli.recover.run")(function* (input: {
       // The swap is one step: the prepared database is renamed into place
       // right after the live database moves aside, and a failed rename moves
       // that database back, so the home is never left without a database.
-      const displacedDir = yield* Effect.gen(function* () {
-        const target = yield* displaceDatabase(input.baseDir, input.dbPath, id).pipe(
-          Effect.tapError(() => discardPreparedRestore(prepared)),
-          Effect.mapError((error) =>
-            error._tag === "DatabaseDisplaceError" && !error.rolledBack
-              ? refuse(
-                  `${error.message} Move ${error.leftDisplaced.map((file) => path.basename(file)).join(", ")} from ${error.displacedDir} back to ${path.dirname(input.dbPath)} before starting any server.${leftStoppedNote}`,
-                )
-              : refuse(`${error.message}${stoppedNote}`),
-          ),
-        );
-        yield* restoreSnapshot(prepared, input.dbPath).pipe(
-          Effect.catch((restoreError) =>
-            returnDisplacedDatabase(target, input.dbPath).pipe(
-              Effect.matchEffect({
-                onSuccess: () =>
-                  Effect.fail(
-                    refuse(
-                      `${restoreError.message} The current database was moved back to ${input.dbPath}; nothing was changed.${stoppedNote}`,
-                    ),
+      const displacedDir = yield* displaceDatabase(input.baseDir, input.dbPath, id).pipe(
+        Effect.tapError(() => discardPreparedRestore(prepared)),
+        Effect.mapError((error) =>
+          error._tag === "DatabaseDisplaceError" && !error.rolledBack
+            ? refuse(
+                `${error.message} Move ${error.leftDisplaced.map((file) => path.basename(file)).join(", ")} from ${error.displacedDir} back to ${path.dirname(input.dbPath)} before starting any server.${leftStoppedNote}`,
+              )
+            : refuse(`${error.message}${stoppedNote}`),
+        ),
+      );
+      yield* restoreSnapshot(prepared, input.dbPath).pipe(
+        Effect.catch((restoreError) =>
+          returnDisplacedDatabase(displacedDir, input.dbPath).pipe(
+            Effect.matchEffect({
+              onSuccess: () =>
+                Effect.fail(
+                  refuse(
+                    `${restoreError.message} The current database was moved back to ${input.dbPath}; nothing was changed.${stoppedNote}`,
                   ),
-                onFailure: (returnError) =>
-                  Effect.fail(
-                    refuse(
-                      returnError._tag === "DatabaseReturnError"
-                        ? `${restoreError.message} Moving the current database back also failed: ${returnError.message} Move ${returnError.leftDisplaced.map((file) => path.basename(file)).join(", ")} from ${target} back to ${path.dirname(input.dbPath)}${
-                            returnError.atLivePath.length === 0
-                              ? ""
-                              : `, where ${returnError.atLivePath.map((file) => path.basename(file)).join(", ")} already ${returnError.atLivePath.length === 1 ? "is" : "are"},`
-                          } before starting any server.${leftStoppedNote}`
-                        : `${restoreError.message} Moving the current database back also failed: ${returnError.message} It is kept in ${target}; move ${path.basename(input.dbPath)} and its -wal and -shm from there back to ${path.dirname(input.dbPath)} before starting any server.${leftStoppedNote}`,
-                    ),
+                ),
+              onFailure: (returnError) =>
+                Effect.fail(
+                  refuse(
+                    returnError._tag === "DatabaseReturnError"
+                      ? `${restoreError.message} Moving the current database back also failed: ${returnError.message} Move ${returnError.leftDisplaced.map((file) => path.basename(file)).join(", ")} from ${displacedDir} back to ${path.dirname(input.dbPath)}${
+                          returnError.atLivePath.length === 0
+                            ? ""
+                            : `, where ${returnError.atLivePath.map((file) => path.basename(file)).join(", ")} already ${returnError.atLivePath.length === 1 ? "is" : "are"},`
+                        } before starting any server.${leftStoppedNote}`
+                      : `${restoreError.message} Moving the current database back also failed: ${returnError.message} It is kept in ${displacedDir}; move ${path.basename(input.dbPath)} and its -wal and -shm from there back to ${path.dirname(input.dbPath)} before starting any server.${leftStoppedNote}`,
                   ),
-              }),
-            ),
+                ),
+            }),
           ),
-        );
-        return target;
-      });
+        ),
+      );
       yield* recordAfterSwap(`moved the current database to ${displacedDir}`);
       yield* recordAfterSwap(`restored the database from recovery point ${id}`);
       yield* recordAfterSwap(

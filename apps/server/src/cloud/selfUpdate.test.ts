@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests seed a real SQLite database and read it back.
+// oxlint-disable effecttsgo/node-builtin-import -- tests seed a real SQLite database and read it back.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
