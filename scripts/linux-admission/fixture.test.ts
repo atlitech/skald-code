@@ -486,6 +486,27 @@ it.effect("fails when the candidate's shell resume did not decode or keep the th
     });
     assert.deepStrictEqual(failedIds(fixtures, reconfigured), [created]);
 
+    const settled = changed((copy) => {
+      const row = copy.seededEvents.find(
+        (event) => event.stream_id === threadId && event.event_type === "thread.settled",
+      )!;
+      const replay = replayOf(copy, threadId).values.find(
+        (value) => value.event.id === row.event_id,
+      )!;
+      replay.event.payload.activeOrderAt = null;
+      for (const rows of [copy.seededEvents, copy.candidateEvents]) {
+        const index = rows.findIndex((event) => event.event_id === row.event_id);
+        rows[index] = { ...row, payload_json: JSON.stringify(replay.event.payload) };
+      }
+      snapshotOf(copy, threadId).projection.thread.activeOrderAt = null;
+    });
+    assert.deepStrictEqual(failedIds(fixtures, settled), []);
+    shellThreadOf(settled, threadId).activeOrderAt = "2026-10-01T09:02:00.000Z";
+    assert.deepStrictEqual(failedIds(fixtures, settled), [created]);
+    delete shellThreadOf(settled, threadId).activeOrderAt;
+    delete snapshotOf(settled, threadId).projection.thread.activeOrderAt;
+    assert.deepStrictEqual(failedIds(fixtures, settled), [created]);
+
     const unfinished = changed((copy) => {
       copy.shellReplay.synchronized = false;
     });

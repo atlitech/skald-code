@@ -232,12 +232,15 @@ const threadMismatches = (
   // A shell (OrchestrationV2ThreadShell) has no deletedAt: deleted threads leave it.
   const withoutDeletedAt = (fields: Readonly<Record<string, unknown>>) =>
     Object.fromEntries(Object.entries(fields).filter(([key]) => key !== "deletedAt"));
+  // Settling clears both order fields, but the shell omits the timestamp without an order key.
+  const shell =
+    shellThread.activeOrderKey == null ? { activeOrderAt: null, ...shellThread } : shellThread;
   return [
-    fieldMismatches(withoutDeletedAt(expected), shellThread),
+    fieldMismatches(withoutDeletedAt(expected), shell),
     typeof logged === "string"
       ? logged
       : [
-          prefixed("shell", fieldMismatches(withoutDeletedAt(logged), shellThread)),
+          prefixed("shell", fieldMismatches(withoutDeletedAt(logged), shell)),
           snapshotThread === undefined
             ? "no snapshot to compare with the log"
             : prefixed("snapshot", fieldMismatches(logged, snapshotThread)),
