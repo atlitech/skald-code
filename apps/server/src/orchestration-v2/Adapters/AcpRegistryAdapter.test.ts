@@ -2438,8 +2438,10 @@ describe("AcpRegistryAdapter", () => {
           {
             id: "q0",
             header: "Fruit",
-            question: "Which fruit?",
+            question: "Your answer?\n\nWhich fruit?",
             options: [qOpt("Apple"), qOpt("Banana")],
+            required: true,
+            allowCustomAnswer: true,
           },
         ],
         answers: { q0: "Mango" } as ProviderUserInputAnswers,
@@ -2453,7 +2455,7 @@ describe("AcpRegistryAdapter", () => {
         questions: [
           {
             id: "name",
-            header: "Question 1",
+            header: "name (optional)",
             question: "Your answer?",
             options: [],
             required: false,

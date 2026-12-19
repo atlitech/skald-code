@@ -5108,7 +5108,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     };
 
     it.effect(
-      "shows approval-only forms, answers accept/cancel, grants session reuse, cancels unsupported forms, and withdraws on abort",
+      "handles approvals, session grants and value forms, cancels URL requests, and withdraws on abort",
       () =>
         Effect.gen(function* () {
           const h = yield* makeClaudeHarness();
@@ -5187,22 +5187,28 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
-          // URL and value forms cancel immediately without a card
-          const countBeforeUnsupported = h.harness.requests().length;
-          for (const unsupported of [
-            { ...approvalOnly, mode: "url", url: "https://example.com/auth" },
-            {
+          const countBeforeUrl = h.harness.requests().length;
+          const url = { ...approvalOnly, mode: "url", url: "https://example.com/auth" } as const;
+          assert.deepEqual(yield* h.claude.requestElicitation(url), { action: "cancel" });
+          assert.equal(h.harness.requests().length, countBeforeUrl);
+
+          const form = yield* h.claude
+            .requestElicitation({
               ...approvalOnly,
               requestedSchema: {
                 type: "object",
                 properties: { reason: { type: "string" } },
                 required: ["reason"],
               },
-            },
-          ] satisfies ReadonlyArray<ElicitationRequest>) {
-            assert.deepEqual(yield* h.claude.requestElicitation(unsupported), { action: "cancel" });
-          }
-          assert.equal(h.harness.requests().length, countBeforeUnsupported);
+            })
+            .pipe(Effect.forkScoped);
+          const question = yield* nextReq();
+          assert.equal(question.kind, "user_input");
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: question.id,
+            decision: "cancel",
+          });
+          assert.deepEqual(yield* Fiber.join(form), { action: "cancel" });
 
           // SDK abort withdraws open card
           // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- simulating SDK cancellation
