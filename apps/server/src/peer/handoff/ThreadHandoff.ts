@@ -1335,10 +1335,7 @@ const make = Effect.gen(function* () {
         // Turns that ended from the snapshot on, during that sweep included, still settle.
         const ended = Option.match(snapshot, {
           onNone: () => threads.streamDomainEvents,
-          onSome: ({ snapshotSequence }) =>
-            threads
-              .streamStoredEventsFrom({ afterSequence: snapshotSequence, eventType: "run.updated" })
-              .pipe(Stream.map((stored) => stored.event)),
+          onSome: ({ snapshotSequence }) => threads.streamDomainEventsFrom(snapshotSequence),
         });
         yield* ended.pipe(
           Stream.filter(
@@ -1350,7 +1347,7 @@ const make = Effect.gen(function* () {
               // The sweep above skips archived threads, so their moves resume once unarchived.
               event.type === "thread.unarchived",
           ),
-          Stream.map((stored) => stored.threadId),
+          Stream.map((event) => event.threadId),
           Stream.merge(
             Stream.tick("30 seconds").pipe(
               Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
