@@ -524,13 +524,18 @@ export function deriveThreadStructureRuntime(
   const providerSession = projection.providerSessions.findLast(
     (session) => session.providerInstanceId === projection.thread.providerInstanceId,
   );
-  const usageLimitedRun = presentedUsageLimitRun(projection);
-  const latestRunProjection = presentedLatestRun(projection);
+  const sessionError = providerSession?.lastError ?? null;
+  const usageLimitedRun = usageLimitRunPresentedAsLatest(
+    projection.runs,
+    projection.turnItems,
+    sessionError,
+    projection.thread.modelSelection.instanceId,
+  );
+  const latestRunProjection = usageLimitedRun ?? latestUnheldRun(projection.runs);
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
   const previousProviderLimit =
     failureItem?.failure.class === "usage_limit" &&
     latestRunProjection?.providerInstanceId !== projection.thread.modelSelection.instanceId;
-  const activityRun = deriveThreadActivityRun(projection);
   const liveActivityRun = latestMatchingRun(projection, (run) =>
     ACTIVITY_RUN_STATUSES.has(run.status),
   );
@@ -549,7 +554,6 @@ export function deriveThreadStructureRuntime(
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
   const presentedFailure = previousProviderLimit ? null : failureItem;
-  const sessionError = providerSession?.lastError ?? null;
   return {
     status: usageLimitedRun
       ? "failed"
@@ -557,7 +561,7 @@ export function deriveThreadStructureRuntime(
         ? "idle"
         : previousProviderLimit && liveActivityRun === null
           ? "idle"
-          : (activityRun?.status ?? "idle"),
+          : ((liveActivityRun ?? latestRunProjection)?.status ?? "idle"),
     activeRunId,
     activityStartedAt:
       liveActivityRun === null
