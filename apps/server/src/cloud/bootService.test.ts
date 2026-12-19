@@ -237,11 +237,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 })
               : input.args[0] === "__service-preflight"
                 ? JSON.stringify(
-                    runServicePreflight({
+                    yield* runServicePreflight({
                       version: /versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3",
                       databasePath: input.args[2]!,
                       launcherProtocol: Number(input.args[4]),
-                    }),
+                    }).pipe(Effect.provide(NodeServices.layer)),
                   )
                 : input.command === SCHTASKS && input.args.includes("/XML")
                   ? control.task?.enabled === false

@@ -232,6 +232,7 @@ it.layer(NodeServices.layer)("runServicePreflight", (it) => {
   it.effect.each([
     [
       "a migration fails on its import",
+      "migration of a copy of the existing database failed",
       (legacyPath: string) =>
         // Migration 54 alters projection_threads; without it the import cannot migrate.
         seedOlderDatabase(
@@ -245,10 +246,11 @@ it.layer(NodeServices.layer)("runServicePreflight", (it) => {
     ],
     [
       "it cannot be imported",
+      "Could not read this database",
       (legacyPath: string) =>
         Effect.sync(() => NodeFS.writeFileSync(legacyPath, "not a sqlite database ".repeat(256))),
     ],
-  ] as const)("blocks on a legacy-only home when %s, leaving it as it was", ([, seed]) =>
+  ] as const)("blocks on a legacy-only home when %s, leaving it as it was", ([, reason, seed]) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -266,10 +268,7 @@ it.layer(NodeServices.layer)("runServicePreflight", (it) => {
       });
 
       assert.equal(result.status, "blocked");
-      assert.include(
-        result.status === "blocked" ? result.reason : "",
-        "migration of a copy of the existing database failed",
-      );
+      assert.include(result.status === "blocked" ? result.reason : "", reason);
       assert.equal(fileSha256(legacyPath), before);
       assert.deepEqual(yield* fs.readDirectory(directory), ["state.sqlite"]);
     }).pipe(Effect.scoped),
@@ -420,7 +419,9 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       expect(result.status).toBe("blocked");
       expect(result.status === "blocked" ? result.reason : "").toContain(`${newerId}_FromNightly`);
       // The first V2 start would import the incompatible state.sqlite above.
-      expect(preflight(path.join(path.dirname(databasePath), "statev2.sqlite"))).toEqual(result);
+      expect(yield* preflight(path.join(path.dirname(databasePath), "statev2.sqlite"))).toEqual(
+        result,
+      );
       // Servers report this head, so clients see a database a newer build migrated.
       expect(databaseMigrationHead(databasePath)).toBe(newerId);
 

@@ -327,7 +327,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     await act(async () => root.render(<Probe input={selectedPathInput} tab="chats" />));
     await act(async () => {
       for (const thread of [ancestor, middle]) {
-        seen.at(-1)!.toggleGroupShelf(`${environmentId}:${thread.id}:v2-${shelf}-shelf`, true);
+        seen.at(-1)!.toggleGroupShelf(`${environmentId}:${thread.id}:list-${shelf}-shelf`, true);
       }
     });
     expect(
