@@ -2,13 +2,15 @@ import type { MenuAction } from "@react-native-menu/menu";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource as m } from "gt-react-native";
+import { type MessageResolver } from "../../i18n/messages";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
-import { getThreadListV2NewBranchMenuTitle } from "./thread-list-v2-row-appearance";
-import { layoutThreadListV2RowMenuActions } from "./threadListV2";
+import { getThreadListNewBranchMenuTitle } from "./thread-list-row-appearance";
+import { layoutThreadListRowMenuActions } from "./threadList";
 
 export interface ThreadActionMenuState {
   readonly nested: boolean;
+  readonly canMarkUnread?: boolean;
   readonly canOperate: boolean;
   readonly branch: string | null;
   readonly settled: boolean;
@@ -112,7 +114,9 @@ export function buildThreadActionMenu(
         ]
       : [];
   const title: MenuAction[] = [
-    { id: "mark-unread", title: resolve(msg("Mark unread")), image: "envelope.badge" },
+    ...(state.canMarkUnread === false
+      ? []
+      : [{ id: "mark-unread", title: resolve(msg("Mark unread")), image: "envelope.badge" }]),
     {
       id: "rename",
       title: resolve(msg({ context: "verb, thread action" })`Rename`),
@@ -162,7 +166,7 @@ export function buildThreadActionMenu(
       ? [
           {
             id: "new-thread-on-branch",
-            title: getThreadListV2NewBranchMenuTitle(state.branch, resolve),
+            title: getThreadListNewBranchMenuTitle(state.branch, resolve),
             image: "square.and.pencil",
           },
         ]
@@ -217,7 +221,7 @@ export function buildThreadActionMenu(
     },
   ];
   const actions = state.nested
-    ? layoutThreadListV2RowMenuActions(
+    ? layoutThreadListRowMenuActions(
         { direct: [...direct, ...pin], organize: reorder, secondary },
         resolve,
       )

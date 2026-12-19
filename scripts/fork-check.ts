@@ -88,7 +88,7 @@ export function forkTestCommands(
 ): ReadonlyArray<ForkTestCommand> {
   if (group.files.length === 0) return [];
   if (group.packageDir === "apps/mobile") {
-    // Appending files to the package's chained test script only filters its final Android command.
+    // Run the selected React tests under Android as well as the default iOS platform.
     return [
       {
         command: "vp",
@@ -102,7 +102,7 @@ export function forkTestCommands(
           "run",
           "--project",
           "react",
-          ...new Set(["src/components/FilePreviewModal.test.tsx", ...group.files]),
+          ...new Set(["src/components/ui/FilePreviewSession.test.tsx", ...group.files]),
         ],
         cwd: group.packageDir,
         env: { T3_MOBILE_TEST_PLATFORM: "android" },
@@ -121,7 +121,7 @@ export function forkTestCommands(
           "--verify-hits",
           "1",
           "--uncached",
-          "apps/server/integration/transferBudgetV2.integration.test.ts",
+          "apps/server/benchmarks/transferBudgetV2.integration.test.ts",
           ...(options.report ? ["--report", options.report] : []),
           ...group.files.map((file) => `${group.packageDir}/${file}`),
         ],

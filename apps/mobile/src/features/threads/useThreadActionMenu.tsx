@@ -1,3 +1,4 @@
+import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import { CommandId, isListedThreadLineage } from "@t3tools/contracts";
@@ -26,10 +27,7 @@ import {
   threadMenuActionRequiresOperate,
   type ThreadActionMenuState,
 } from "./thread-action-menu";
-import {
-  resolveThreadListV2SnoozeMenuSelection,
-  resolveThreadListV2SnoozePresets,
-} from "./threadListV2";
+import { resolveThreadListSnoozeMenuSelection, resolveThreadListSnoozePresets } from "./threadList";
 import type { ThreadMoveDestination } from "./threadOrder";
 
 type ThreadAction = (thread: EnvironmentThreadShell) => void;
@@ -50,7 +48,7 @@ export function useThreadActionMenu(input: {
     | "reorder"
   >;
   readonly now: string;
-  readonly resolvedSnoozePresets?: ReturnType<typeof resolveThreadListV2SnoozePresets> | undefined;
+  readonly resolvedSnoozePresets?: ReturnType<typeof resolveThreadListSnoozePresets> | undefined;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly actions: {
     readonly newThreadOnBranch: ThreadAction;
@@ -110,7 +108,7 @@ export function useThreadActionMenu(input: {
   }
   const presets =
     input.resolvedSnoozePresets ??
-    resolveThreadListV2SnoozePresets(
+    resolveThreadListSnoozePresets(
       {
         secondary: state.snoozeSupported && state.snoozable ? "snooze" : null,
         now: input.now,
@@ -122,6 +120,7 @@ export function useThreadActionMenu(input: {
     ? buildThreadActionMenu(
         {
           ...state,
+          canMarkUnread: canMarkThreadUnread(thread),
           nested: Platform.OS === "ios",
           branch: thread.branch,
           pinned: thread.pinnedAt != null,
@@ -204,12 +203,15 @@ export function useThreadActionMenu(input: {
           setCustomSnoozeOpen(true);
           return;
       }
-      const selection = resolveThreadListV2SnoozeMenuSelection({
-        event: id,
-        displayedPresets: presets,
-        now: new Date(),
-        presets: input.snoozePresets,
-      });
+      const selection = resolveThreadListSnoozeMenuSelection(
+        {
+          event: id,
+          displayedPresets: presets,
+          now: new Date(),
+          presets: input.snoozePresets,
+        },
+        m,
+      );
       if (selection._tag === "selected")
         actions.snoozeThread(thread, selection.preset.snoozedUntil);
       else if (selection._tag === "expired")

@@ -22,13 +22,13 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const layerAdapterTest = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
@@ -55,7 +55,7 @@ it.effect.each([
       const callback = yield* Deferred.make<OnElicitation>();
       // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The fixture drives SDK cancellation independently of the test fiber.
       const sdkAbort = new AbortController();
-      const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
         instanceId: modelSelection.instanceId,
         settings,
         environment: {},
@@ -337,7 +337,7 @@ it.effect.each(["answer", "dismiss"] as const)(
         const callback = yield* Deferred.make<OnElicitation>();
         // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The fixture owns the SDK signal.
         const sdkAbort = new AbortController();
-        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+        const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
           instanceId: modelSelection.instanceId,
           settings,
           environment: {},

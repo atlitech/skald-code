@@ -13,11 +13,13 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
+import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import {
   BUILD_MIGRATION_HEAD,
-  databaseMigrationHead,
-} from "../persistence/databaseMigrationHead.ts";
-import { migrationManifest, runMigrations } from "../persistence/Migrations.ts";
+  migrationManifest,
+  runMigrations,
+} from "../persistence/Migrations.ts";
+
 import { runServicePreflight, snapshotDatabase } from "./servicePreflight.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
@@ -230,6 +232,7 @@ it.layer(NodeServices.layer)("runServicePreflight", (it) => {
   it.effect.each([
     [
       "a migration fails on its import",
+      "migration of a copy of the existing database failed",
       (legacyPath: string) =>
         // Migration 54 alters projection_threads; without it the import cannot migrate.
         seedOlderDatabase(
@@ -243,10 +246,11 @@ it.layer(NodeServices.layer)("runServicePreflight", (it) => {
     ],
     [
       "it cannot be imported",
+      "Could not read this database",
       (legacyPath: string) =>
         Effect.sync(() => NodeFS.writeFileSync(legacyPath, "not a sqlite database ".repeat(256))),
     ],
-  ] as const)("blocks on a legacy-only home when %s, leaving it as it was", ([, seed]) =>
+  ] as const)("blocks on a legacy-only home when %s, leaving it as it was", ([, reason, seed]) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -264,10 +268,7 @@ it.layer(NodeServices.layer)("runServicePreflight", (it) => {
       });
 
       assert.equal(result.status, "blocked");
-      assert.include(
-        result.status === "blocked" ? result.reason : "",
-        "migration of a copy of the existing database failed",
-      );
+      assert.include(result.status === "blocked" ? result.reason : "", reason);
       assert.equal(fileSha256(legacyPath), before);
       assert.deepEqual(yield* fs.readDirectory(directory), ["state.sqlite"]);
     }).pipe(Effect.scoped),
@@ -377,8 +378,8 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
       const insert = db.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
       for (const [id, name] of migrationManifest) insert.run(id, name);
-      const preflight = () =>
-        runServicePreflight({ databasePath, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
+      const preflight = (target = databasePath) =>
+        runServicePreflight({ databasePath: target, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
 
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
 
@@ -411,12 +412,16 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         })).status,
       ).toBe("ready");
 
-      const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
+      const newerId = BUILD_MIGRATION_HEAD + 1;
       insert.run(newerId, "FromNightly");
       db.close();
       const result = yield* preflight();
       expect(result.status).toBe("blocked");
       expect(result.status === "blocked" ? result.reason : "").toContain(`${newerId}_FromNightly`);
+      // The first V2 start would import the incompatible state.sqlite above.
+      expect(yield* preflight(path.join(path.dirname(databasePath), "statev2.sqlite"))).toEqual(
+        result,
+      );
       // Servers report this head, so clients see a database a newer build migrated.
       expect(databaseMigrationHead(databasePath)).toBe(newerId);
 
