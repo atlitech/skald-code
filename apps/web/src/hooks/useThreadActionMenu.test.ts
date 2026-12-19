@@ -49,6 +49,10 @@ vi.mock("../rpc/atomRegistry", () => ({
   },
 }));
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("../components/customSnoozeDialogStore", () => ({
   requestCustomSnooze: async () => ({ snoozedUntil: "2099-01-02T00:00:00Z" }),
 }));
@@ -85,11 +89,12 @@ vi.mock("../state/entities", () => ({
     latestRun: state.latestRun,
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "thread" },
   }),
-  useProjects: () => [{ id: "project", environmentId: "secondary" }],
+  readProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
 vi.mock("../state/threadWorkspace", () => ({
   openThreadWorkspaceDialog: () => recordEffect("move-workspace"),
-  readCanMoveThreadWorkspace: (environmentId: string) => state.granted.has(environmentId),
+  canMoveThreadWorkspace: ({ environmentId }: { environmentId: string }) =>
+    state.granted.has(environmentId),
 }));
 vi.mock("../state/threadHandoff", () => ({
   openThreadHandoffDialog: () => {},

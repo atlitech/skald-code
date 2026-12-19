@@ -32,57 +32,75 @@ type SignIn =
  * address it lands on, which is often a localhost page on another machine. Callers decide who
  * signs in, the agent or T3.
  */
-export function useMcpSignInDialog(options: {
-  readonly server: string;
-  readonly start: () => Promise<McpSignInStep<string | null>>;
-  readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
-}) {
-  const { server } = options;
+export function useMcpSignInDialog(
+  options: {
+    readonly server: string;
+    readonly start: () => Promise<
+      McpSignInStep<string | null> & {
+        readonly autoCallback?: boolean;
+        readonly completion?: Promise<boolean>;
+      }
+    >;
+    readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
+  } | null,
+) {
   const gt = useGT();
   const formId = useId();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const [signIn, setSignIn] = useState<SignIn | null>(null);
+  const [autoCallback, setAutoCallback] = useState(false);
   const [callbackUrl, setCallbackUrl] = useState("");
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
+  // A second thread may report the same failure while the browser is open.
+  const [active, setActive] = useState<typeof options>(null);
 
   const close = () => {
     attempt.current += 1;
     setSignIn(null);
+    setActive(null);
   };
-  const done = () => {
+  const done = (server: string) => {
     close();
     toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
   };
   const begin = async () => {
+    const flow = active ?? options;
+    if (!flow) return;
     const current = ++attempt.current;
+    setActive(flow);
     setSignIn({ phase: "starting" });
     setCallbackUrl("");
-    const result = await options.start();
+    setAutoCallback(false);
+    const result = await flow.start();
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url: null, message: result.message });
     } else if (result.value === null) {
-      done();
+      done(flow.server);
     } else {
+      setAutoCallback(result.autoCallback === true);
       setSignIn({ phase: "ready", url: result.value });
+      void result.completion?.then((completed) => {
+        if (completed && current === attempt.current) done(flow.server);
+      });
     }
   };
   const finish = async (url: string) => {
-    if (callbackUrl.trim().length === 0) return;
-    const current = attempt.current;
+    if (!active || callbackUrl.trim().length === 0) return;
+    const current = ++attempt.current;
     setSignIn({ phase: "finishing", url });
-    const result = await options.complete(callbackUrl.trim());
+    const result = await active.complete(callbackUrl.trim());
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url, message: result.message });
     } else {
-      done();
+      done(active.server);
     }
   };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
 
-  const dialog = (
+  const dialog = active && (
     <Dialog
       open={signIn !== null}
       onOpenChange={(open) => {
@@ -91,12 +109,19 @@ export function useMcpSignInDialog(options: {
     >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{gt`Sign in to ${{ server }}`}</DialogTitle>
+          <DialogTitle>{gt`Sign in to ${{ server: active.server }}`}</DialogTitle>
           <DialogDescription>
-            <T>
-              Approve access in your browser. It then opens a page that may not load: copy that
-              page's address and paste it here.
-            </T>
+            {autoCallback ? (
+              <T>
+                Approve access in your browser to finish automatically. If your browser can't reach
+                this server, copy the address it lands on and paste it below.
+              </T>
+            ) : (
+              <T>
+                Approve access in your browser. It then opens a page that may not load: copy that
+                page's address and paste it here.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

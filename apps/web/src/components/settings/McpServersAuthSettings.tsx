@@ -1,6 +1,6 @@
 import type { AgentToolsMcpServer, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
@@ -77,6 +77,7 @@ export function McpServersAuthSettings({
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const formId = useId();
   const allowed = useAtomValue(serverEnvironment.mcpServerAuthStart.permissionAtom(environmentId));
   const toolsResult = useAtomValue(
@@ -136,7 +137,7 @@ export function McpServersAuthSettings({
         server,
         url: null,
         autoCallback: false,
-        message: formatEnvironmentQueryError(result.cause),
+        message: formatEnvironmentQueryError(result.cause, m),
       });
     } else if (result.value.authorizationUrl === null) {
       done(server);
@@ -173,7 +174,7 @@ export function McpServersAuthSettings({
         server,
         url,
         autoCallback,
-        message: formatEnvironmentQueryError(result.cause),
+        message: formatEnvironmentQueryError(result.cause, m),
       });
     } else {
       done(server);
@@ -190,7 +191,7 @@ export function McpServersAuthSettings({
       toastManager.add({
         type: "error",
         title: gt`Couldn't sign out of ${{ server }}`,
-        description: formatEnvironmentQueryError(result.cause),
+        description: formatEnvironmentQueryError(result.cause, m),
       });
     } else {
       toastManager.add({ type: "success", title: gt`Signed out of ${{ server }}` });

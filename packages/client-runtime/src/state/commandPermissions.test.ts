@@ -34,7 +34,6 @@ import * as Layer from "effect/Layer";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
-import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
 
@@ -82,24 +81,18 @@ describe("command permissions", () => {
       Effect.gen(function* () {
         const registry = yield* setup;
         registry.set(sessions(env), AsyncResult.success(grant(false)));
-        const { setParent } = createThreadEnvironmentAtoms(
+        const setParent = createCommandPermissions(
           runtime,
-          () => Atom.make(null),
-          () => Atom.make("live" as const),
-          () => Atom.make({}),
+          ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
         );
-        expect(registry.get(setParent.permissionAtom(env))).toBe(false);
-        const error = yield* Effect.flip(
-          setParent.run(registry, {
-            environmentId: env,
-            input: {
-              type: "thread.metadata.update",
-              commandId: CommandId.make("group-thread"),
-              threadId: ThreadId.make("child"),
-              groupingParentThreadId: ThreadId.make("parent"),
-            },
-          }),
-        );
+        const input = {
+          type: "thread.metadata.update",
+          commandId: CommandId.make("group-thread"),
+          threadId: ThreadId.make("child"),
+          groupingParentThreadId: ThreadId.make("parent"),
+        };
+        expect(registry.get(setParent.permissionAtom(env, input))).toBe(false);
+        const error = yield* Effect.flip(setParent.authorize(registry, env, input));
         expect(error._tag).toBe("EnvironmentAuthorizationError");
       }),
     ),

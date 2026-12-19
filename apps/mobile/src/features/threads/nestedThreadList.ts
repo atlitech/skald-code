@@ -3,22 +3,22 @@ import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 
 import {
-  buildThreadListV2Items,
-  buildThreadListV2ListItems,
-  type ThreadListV2ListItem,
-} from "./threadListV2";
+  buildThreadListItems,
+  buildThreadListRowItems,
+  type ThreadListRowItem,
+} from "./threadList";
 
 export type ThreadGrouping = ReturnType<typeof buildThreadGrouping<EnvironmentThreadShell>>;
 
 export function nestThreadListItems(input: {
-  readonly items: readonly ThreadListV2ListItem[];
+  readonly items: readonly ThreadListRowItem[];
   readonly grouping: ThreadGrouping;
-  readonly layoutInput: Parameters<typeof buildThreadListV2Items>[0];
-  readonly listInput: Omit<Parameters<typeof buildThreadListV2ListItems>[0], "items">;
+  readonly layoutInput: Parameters<typeof buildThreadListItems>[0];
+  readonly listInput: Omit<Parameters<typeof buildThreadListRowItems>[0], "items">;
   readonly expandedGroups: ReadonlyMap<string, boolean>;
   readonly expandedShelves: ReadonlyMap<string, boolean>;
 }) {
-  const rows: ThreadListV2ListItem[] = [];
+  const rows: ThreadListRowItem[] = [];
   const selectedAncestors = new Set<string>();
   const selectedChildByParent = new Map<string, string>();
   let selected = input.layoutInput.selectedThreadKey ?? undefined;
@@ -52,16 +52,16 @@ export function nestThreadListItems(input: {
     summaries.set(key, summary);
     return summary;
   };
-  const append = (items: readonly ThreadListV2ListItem[], depth: number, parentKey?: string) => {
+  const append = (items: readonly ThreadListRowItem[], depth: number, parentKey?: string) => {
     for (const item of items) {
-      if (item.type !== "v2-thread") {
+      if (item.type !== "list-thread") {
         rows.push(
           parentKey === undefined ||
-            item.type === "v2-pending" ||
-            item.type === "v2-project-folder" ||
-            item.type === "v2-project-folder-more"
+            item.type === "list-pending" ||
+            item.type === "list-project-folder" ||
+            item.type === "list-project-folder-more"
             ? item
-            : item.type === "v2-group"
+            : item.type === "list-group"
               ? { ...item, key: `${parentKey}:${item.key}` }
               : { ...item, key: `${parentKey}:${item.type}`, depth, groupingParentKey: parentKey },
         );
@@ -81,10 +81,10 @@ export function nestThreadListItems(input: {
         containsSelection: selectedAncestors.has(key),
       });
       if (children.length === 0 || !expanded) continue;
-      const workingShelfExpanded = input.expandedShelves.get(`${key}:v2-working-shelf`) ?? true;
-      const snoozedShelfExpanded = input.expandedShelves.get(`${key}:v2-snoozed-shelf`) ?? false;
-      const settledShelfExpanded = input.expandedShelves.get(`${key}:v2-settled-shelf`) ?? false;
-      const layout = buildThreadListV2Items({
+      const workingShelfExpanded = input.expandedShelves.get(`${key}:list-working-shelf`) ?? true;
+      const snoozedShelfExpanded = input.expandedShelves.get(`${key}:list-snoozed-shelf`) ?? false;
+      const settledShelfExpanded = input.expandedShelves.get(`${key}:list-settled-shelf`) ?? false;
+      const layout = buildThreadListItems({
         ...input.layoutInput,
         threads: children,
         selectedThreadKey: selectedChildByParent.get(key) ?? null,
@@ -98,7 +98,7 @@ export function nestThreadListItems(input: {
         settledShelfExpanded,
       });
       append(
-        buildThreadListV2ListItems({
+        buildThreadListRowItems({
           ...input.listInput,
           ...layout,
           pendingTasks: [],
