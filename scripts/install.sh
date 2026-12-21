@@ -275,7 +275,8 @@ require_admission() {
 # install (.archive-sha256) is the admitted one; otherwise it is downloaded,
 # verified, and replaced like a fresh install.
 cached=false
-if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
+if [ -f "${target_dir}/t3" ] && [ -x "${target_dir}/t3" ] &&
+  [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
   if "$fork"; then
     check_dir="$(mktemp -d)"
     trap 'rm -rf "$check_dir"' EXIT

@@ -38,6 +38,7 @@ export class EnvironmentRpcUnavailableError extends Schema.TaggedError<Environme
     message: Schema.String,
     i18nMessage: Schema.optionalKey(MarkedText),
     cause: Schema.optionalKey(Schema.Defect()),
+    outcomeUnknown: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {}
 
