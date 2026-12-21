@@ -172,7 +172,7 @@ it.effect.each([
         assert.equal(item.prompt, "Allow this app to access your files?");
         assert.deepEqual(
           item.options?.map((option) => option.decision),
-          ["cancel", "decline", "acceptForSession", "accept"],
+          ["cancel", "decline", "accept"],
         );
 
         const requestSettled = yield* watch(
