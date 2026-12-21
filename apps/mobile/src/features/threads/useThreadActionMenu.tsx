@@ -1,10 +1,12 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import { CommandId, isListedThreadLineage } from "@t3tools/contracts";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useCallback, useState } from "react";
 import { Platform } from "react-native";
 
@@ -173,7 +175,18 @@ export function useThreadActionMenu(input: {
         case "archive":
           return actions.archiveThread(thread);
         case "mark-unread":
-          void markUnread({ environmentId: thread.environmentId, input: { threadId: thread.id } });
+          void markUnread({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id },
+          }).then((result) => {
+            if (result._tag === "Success") return;
+            const error = squashAtomCommandFailure(result);
+            Dialog.alert(
+              m(msg("Could not mark thread unread")),
+              (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
+                m(msg("The thread could not be marked unread.")),
+            );
+          });
           return;
         case "rename":
           return actions.renameThread(thread);

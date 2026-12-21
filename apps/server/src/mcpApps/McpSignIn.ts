@@ -29,6 +29,7 @@ import {
   type ServerSettingsError,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -203,6 +204,7 @@ const make = Effect.gen(function* () {
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
    */
   const owners = new Map<string, { readonly owner: "t3" | "agent" | "proxy" }>();
+  const startLocks = yield* KeyedLock.make<string>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
@@ -427,7 +429,6 @@ const make = Effect.gen(function* () {
   const start = Effect.fn("McpSignIn.start")(
     function* (input: ProviderMcpSignInStartInput) {
       const key = ownerKey(input);
-      owners.delete(key);
       const target = yield* gatewayTarget(input);
       if (target !== undefined) {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
@@ -458,7 +459,10 @@ const make = Effect.gen(function* () {
             yield* refreshThreadSessionAfterSignIn(input.threadId, input.providerThreadId);
           }
           if (started.authorizationUrl !== null) owners.set(key, { owner: "proxy" });
-          else yield* signedIn(input.server, input);
+          else {
+            owners.delete(key);
+            yield* signedIn(input.server, input);
+          }
           return {
             authorizationUrl: started.authorizationUrl,
             signedInAt: started.signedInAt,
@@ -468,11 +472,11 @@ const make = Effect.gen(function* () {
         }
       }
       const { providerThread, mcpSignIn } = yield* resolveNativeRuntime(input);
-      owners.set(key, { owner: "agent" });
       const { authorizationUrl } = yield* mcpSignIn.start({
         providerThread,
         server: input.server,
       });
+      owners.set(key, { owner: "agent" });
       if (authorizationUrl === null) yield* signedIn(input.server, input);
       return {
         authorizationUrl,
@@ -480,15 +484,17 @@ const make = Effect.gen(function* () {
       };
     },
     (effect, input) =>
-      effect.pipe(
-        Effect.catch(
-          toSignInError(
-            input.server,
-            `Couldn't start the sign-in to ${input.server}.`,
-            input.threadId,
+      startLocks
+        .withLock(ownerKey(input), effect)
+        .pipe(
+          Effect.catch(
+            toSignInError(
+              input.server,
+              `Couldn't start the sign-in to ${input.server}.`,
+              input.threadId,
+            ),
           ),
         ),
-      ),
   );
 
   /**
@@ -541,10 +547,13 @@ const make = Effect.gen(function* () {
     function* (input: ProviderMcpSignInCompleteInput) {
       const key = ownerKey(input);
       const attempt = owners.get(key);
+      if (attempt === undefined) {
+        return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
+      }
       const forget = () => {
         if (owners.get(key) === attempt) owners.delete(key);
       };
-      if (attempt?.owner === "t3") {
+      if (attempt.owner === "t3") {
         // Labs, the provider instance and the server must all still route through T3.
         const target = yield* gatewayTarget(input);
         if (target === undefined) {
@@ -559,7 +568,7 @@ const make = Effect.gen(function* () {
         yield* connectSignedIn(input);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
-      if (attempt?.owner === "proxy" && Option.isSome(mcpServerOAuth)) {
+      if (attempt.owner === "proxy" && Option.isSome(mcpServerOAuth)) {
         const finished = yield* mcpServerOAuth.value.completeFromCallbackUrl({
           serverName: input.server,
           callbackUrl: input.callbackUrl,
@@ -850,13 +859,14 @@ const make = Effect.gen(function* () {
             signIn:
               signIn === "signedIn" && stillHolds
                 ? ("signed-in" as const)
-                : signIn === "signedIn"
+                : signIn === "signedIn" || signIn === "signedOut"
                   ? ("signed-out" as const)
-                  : signIn === "signedOut"
-                    ? ("signed-out" as const)
-                    : signIn === "unreachable"
-                      ? ("unreachable" as const)
-                      : ("no-sign-in" as const),
+                  : signIn === "unreachable" || signIn === "untrustedCertificate"
+                    ? ("unreachable" as const)
+                    : ("no-sign-in" as const),
+            ...(signIn === "untrustedCertificate"
+              ? { unreachableReason: "untrusted-certificate" as const }
+              : {}),
           };
         }),
       { concurrency: 4 },

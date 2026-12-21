@@ -6,21 +6,34 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import * as TestConsole from "effect/testing/TestConsole";
+import { Command } from "effect/cli";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { hostShellWord } from "../cli/invocation.ts";
+import { servicePreflightCommand, trialUnderLauncher } from "../cli/servicePreflight.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import {
   BUILD_MIGRATION_HEAD,
+  LATEST_DEADLINE_BREAKING_MIGRATION_ID,
   migrationManifest,
   runMigrations,
 } from "../persistence/Migrations.ts";
 
-import { runServicePreflight, snapshotDatabase } from "./servicePreflight.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import {
+  runServicePreflight,
+  runStagedServicePreflight,
+  snapshotDatabase,
+} from "./servicePreflight.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
 vi.mock("node:sqlite", async (importOriginal) => {
@@ -295,6 +308,91 @@ it.layer(NodeServices.layer)("runServicePreflight", (it) => {
   );
 });
 
+const GiB = 1024 ** 3;
+const noMemory = { cacheBytes: 0, updateCommand: "t3 update --yes" };
+const timedOut = {
+  id: "update-1",
+  fromVersion: "0.1.16",
+  targetVersion: "0.1.17",
+  status: "rolled-back",
+  reason: "prepared-timeout",
+} as const;
+
+// regression: #38526 a launcher that allows 2 minutes rolled back every update that had to migrate
+// regression: #59919 a trial on a large database outlasted the launcher's 30 minutes, every retry
+it.effect.each([
+  [
+    "a launcher from before 0.0.46-nightly.20261014.3105",
+    "blocked",
+    3,
+    { launcherVersion: "0.0.46-nightly.20261014.3093" },
+  ],
+  [
+    "the first launcher that allows 30 minutes",
+    "ready",
+    3,
+    { launcherVersion: "0.0.46-nightly.20261014.3105" },
+  ],
+  ["a rollback after prepared-timeout", "blocked", 4, { lastUpdate: timedOut }],
+  [
+    "a large database that does not fit in memory",
+    "blocked",
+    4,
+    { liveBytes: 40 * GiB, cacheBytes: 30 * GiB },
+  ],
+  [
+    "a large database that fits in memory",
+    "ready",
+    4,
+    { liveBytes: 40 * GiB, cacheBytes: 48 * GiB },
+  ],
+] as const)("a trial that migrates after %s is %s", ([, status, launcherProtocol, trial]) =>
+  Effect.gen(function* () {
+    const result = yield* runServicePreflight({
+      databasePath: "/missing/state.sqlite",
+      launcherProtocol,
+      trial: { ...noMemory, ...trial },
+      version: "9.8.7",
+    });
+
+    expect(result.status).toBe(status);
+    if (result.status === "blocked") expect(result.reason).toContain("`t3 update --yes`");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+const makeDatabase = Effect.fn("makeDatabase")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const databasePath = path.join(
+    yield* fs.makeTempDirectoryScoped({ prefix: "t3-preflight-" }),
+    "statev2.sqlite",
+  );
+  yield* seedOlderDatabase(databasePath, Effect.void);
+  return databasePath;
+});
+
+/** What the real command prints for a caller with this launcher context and environment. */
+const askPreflight = (
+  databasePath: string,
+  context: string | undefined,
+  env: Record<string, string>,
+) =>
+  Effect.gen(function* () {
+    yield* Command.runWith(servicePreflightCommand, { version: "9.8.7" })([
+      "--database-path",
+      databasePath,
+      "--launcher-protocol",
+      String(SERVICE_LAUNCHER_PROTOCOL),
+    ]);
+    return JSON.parse((yield* TestConsole.logLines).join(""));
+  }).pipe(
+    Effect.provideService(HostProcess.Environment, {
+      ...env,
+      ...(context === undefined ? {} : { T3_SERVICE_LAUNCHER_CONTEXT: context }),
+    }),
+    Effect.provide(Layer.fresh(TestConsole.layer)),
+  );
+
 it.layer(NodeServices.layer)("service preflight database", (it) => {
   // regression: #34502 every installed launcher was protocol 3, so protocol 4 blocked every remote update
   it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
@@ -366,6 +464,108 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  const launcher = { protocol: SERVICE_LAUNCHER_PROTOCOL, childVersion: "0.1.16" };
+  // A running launcher outlives updates and keeps its protocol, so only its context tells them apart.
+  it.effect.each([
+    ["the server, under an older launcher", "ready", launcher, {}],
+    [
+      "the server, after an older launcher timed out",
+      "blocked",
+      { ...launcher, update: timedOut },
+      {},
+    ],
+    [
+      "the server, after a timeout under a launcher that waits for migrations",
+      "ready",
+      { ...launcher, update: timedOut, waitsForMigrations: true },
+      {},
+    ],
+    [
+      "`t3 update` in a T3 terminal, after an older launcher timed out",
+      "ready",
+      { ...launcher, update: timedOut },
+      { T3CODE_THREAD_ID: "thread-1" },
+    ],
+    ["`t3 update` in a plain shell", "ready", undefined, {}],
+  ] as const)("an update of a small database asked for by %s is %s", ([, status, context, env]) =>
+    Effect.gen(function* () {
+      const databasePath = yield* makeDatabase();
+      expect(
+        yield* askPreflight(databasePath, context && JSON.stringify(context), env),
+      ).toMatchObject({ status });
+    }),
+  );
+
+  it.effect.each([
+    ["an older launcher's context", true, JSON.stringify(launcher)],
+    ["a blank context", false, ""],
+    ["a malformed context", false, '{"protocol":4'],
+  ] as const)("a caller with %s asks for a trial: %s", ([, expected, context]) =>
+    Effect.gen(function* () {
+      const trial = yield* trialUnderLauncher("/missing/statev2.sqlite", SERVICE_LAUNCHER_PROTOCOL);
+      expect(trial !== undefined).toBe(expected);
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, { T3_SERVICE_LAUNCHER_CONTEXT: context }),
+    ),
+  );
+
+  // The steps must back up and update the home the service serves, not the shell's default.
+  it.effect.each([
+    ["a V1 server in the default home", ".t3", "state.sqlite"],
+    ["a V2 server in another home", "t3-work", "statev2.sqlite"],
+  ] as const)("the steps for %s name its database and home", ([, directory, file]) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const home = path.resolve("/home/me");
+      const baseDir = path.join(home, directory);
+      const databasePath = path.join(baseDir, "userdata", file);
+      const { reason } = yield* askPreflight(
+        databasePath,
+        JSON.stringify({ ...launcher, update: timedOut }),
+        {},
+      ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      const word = hostShellWord(yield* HostProcess.Platform, baseDir);
+      expect(reason).toContain(`copy ${databasePath} and any -wal and -shm files`);
+      expect(reason).toContain(`\`t3 update --yes --base-dir ${word}\``);
+    }),
+  );
+
+  it.effect.each([
+    ["a local update", undefined, { T3_SERVICE_LAUNCHER_CONTEXT: "" }],
+    ["the server's request", SERVICE_LAUNCHER_PROTOCOL, undefined],
+  ] as const)("the staged preflight of %s gets the right context", ([, protocol, expected]) =>
+    Effect.gen(function* () {
+      const environments: Array<NodeJS.ProcessEnv | undefined> = [];
+      yield* runStagedServicePreflight({
+        runner: ProcessRunner.ProcessRunner.of({
+          run: ({ env }) =>
+            Effect.sync(() => {
+              environments.push(env);
+              return {
+                stdout: JSON.stringify({
+                  status: "ready",
+                  version: "9.8.7",
+                  launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+                }),
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+        runtime: { versionDir: "/t3", entryPath: "/t3/t3", sentinelPath: "/t3/.install-complete" },
+        targetVersion: "9.8.7",
+        databasePath: "/missing/statev2.sqlite",
+        ...(protocol === undefined ? {} : { launcherProtocol: protocol }),
+      });
+      expect(environments).toEqual([expected]);
+    }),
+  );
+
   it.effect("blocks a database that a newer build migrated", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -382,6 +582,31 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         runServicePreflight({ databasePath: target, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
 
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
+      const largeTrial = Effect.fn("largeTrial")(function* (
+        latest: number,
+        launcher: { readonly launcherProtocol: number; readonly launcherVersion?: string },
+      ) {
+        const large = path.join(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-preflight-large-" }),
+          "statev2.sqlite",
+        );
+        yield* seedOlderDatabase(large, Effect.void, latest);
+        const { launcherProtocol, launcherVersion } = launcher;
+        return (yield* runServicePreflight({
+          databasePath: large,
+          launcherProtocol,
+          trial: { ...noMemory, launcherVersion, liveBytes: 64 * GiB },
+        })).status;
+      });
+      // Nothing to migrate, so the launcher's deadline is no risk.
+      expect(
+        yield* largeTrial(BUILD_MIGRATION_HEAD, { launcherProtocol: 3, launcherVersion: "0.0.45" }),
+      ).toBe("ready");
+
+      // Only migration 139 is too slow on a large database; the ones after it fit the deadline.
+      const current = { launcherProtocol: SERVICE_LAUNCHER_PROTOCOL };
+      expect(yield* largeTrial(LATEST_DEADLINE_BREAKING_MIGRATION_ID, current)).toBe("ready");
+      expect(yield* largeTrial(LATEST_DEADLINE_BREAKING_MIGRATION_ID - 1, current)).toBe("blocked");
 
       db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?").run(
         "ForkMigration",

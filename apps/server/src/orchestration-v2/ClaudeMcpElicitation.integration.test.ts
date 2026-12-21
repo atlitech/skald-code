@@ -172,7 +172,7 @@ it.effect.each([
         assert.equal(item.prompt, "Allow this app to access your files?");
         assert.deepEqual(
           item.options?.map((option) => option.decision),
-          ["cancel", "decline", "acceptForSession", "accept"],
+          ["cancel", "decline", "accept"],
         );
 
         const requestSettled = yield* watch(
@@ -300,8 +300,10 @@ it.effect.each([
               cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
               cache_creation_input_tokens: 0,
               cache_read_input_tokens: 0,
+              fallback_credit: null,
               inference_geo: "not_available",
               iterations: [],
+              output_tokens_details: { thinking_tokens: 0 },
               server_tool_use: { web_fetch_requests: 0, web_search_requests: 0 },
               service_tier: "standard",
               speed: "standard",
