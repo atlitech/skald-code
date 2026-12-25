@@ -1,6 +1,7 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { CommandId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

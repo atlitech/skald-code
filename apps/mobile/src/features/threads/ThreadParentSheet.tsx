@@ -1,5 +1,5 @@
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { CommandId, type ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";

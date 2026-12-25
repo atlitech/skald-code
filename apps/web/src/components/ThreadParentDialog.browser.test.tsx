@@ -1,15 +1,15 @@
-import { RegistryContext } from "@effect/atom-react";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
 import {
-  CommandId,
-  EnvironmentId,
   OrchestrationV2DispatchCommandError,
-  type AuthSessionState,
-  ThreadId,
   type OrchestrationV2ListThreadGroupingParentsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RegistryContext } from "@effect/atom-react";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

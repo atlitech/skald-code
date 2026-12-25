@@ -2,7 +2,7 @@ import * as Layer from "effect/Layer";
 import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 // oxlint-disable effecttsgo/node-builtin-import -- Hashes the stand-in assets the test writes.
 import * as NodeCrypto from "node:crypto";
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

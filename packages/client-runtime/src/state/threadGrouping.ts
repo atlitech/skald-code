@@ -2,12 +2,61 @@ import {
   isListedThreadLineage,
   type OrchestrationV2AppThreadLineage,
   type OrchestrationV2DelegatedFrom,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { isThreadWorking } from "./threadInbox.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
 
 export type ThreadGroupSection = "pinned" | "active" | "working" | "snoozed" | "settled";
+
+/** What a thread list row carries when it can nest under, or hold, other threads. */
+export interface ThreadListGrouping {
+  readonly depth?: number | undefined;
+  readonly groupingParentKey?: string | undefined;
+  readonly childCount?: number | undefined;
+  readonly childWorkingCount?: number | undefined;
+  readonly childAttentionCount?: number | undefined;
+  readonly childrenExpanded?: boolean | undefined;
+  readonly containsSelection?: boolean | undefined;
+}
+
+export function threadListGroupingIsEqual(
+  previous: ThreadListGrouping,
+  next: ThreadListGrouping,
+): boolean {
+  return (
+    previous.depth === next.depth &&
+    previous.groupingParentKey === next.groupingParentKey &&
+    previous.childCount === next.childCount &&
+    previous.childWorkingCount === next.childWorkingCount &&
+    previous.childAttentionCount === next.childAttentionCount &&
+    previous.childrenExpanded === next.childrenExpanded &&
+    previous.containsSelection === next.containsSelection
+  );
+}
+
+/** The section a thread would list in on its own, before its nested threads are considered. */
+export function resolveThreadOwnSection(
+  thread: EnvironmentThreadShell,
+  input: {
+    readonly now: string;
+    readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
+    readonly workingShelfEnabled?: boolean | undefined;
+    readonly isWorking?: ((thread: EnvironmentThreadShell) => boolean) | undefined;
+  },
+): ThreadGroupSection {
+  if (effectiveSnoozed(thread, { now: input.now })) return "snoozed";
+  if (
+    thread.settledOverride === "settled" &&
+    !input.queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`)
+  )
+    return "settled";
+  if (thread.pinnedAt != null) return "pinned";
+  return input.workingShelfEnabled && !thread.group && (input.isWorking ?? isThreadWorking)(thread)
+    ? "working"
+    : "active";
+}
 
 interface GroupableThread {
   readonly id: string;

@@ -1,24 +1,18 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { McpServerName, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  McpServerName,
-  ProviderInstanceId,
-  ThreadId,
-  type ResolvedMcpServer,
-} from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import {
-  Etag,
-  HttpClient,
-  HttpClientResponse,
-  HttpPlatform,
-  HttpRouter,
-  HttpServer,
-} from "effect/http";
+import * as Etag from "effect/http/Etag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";

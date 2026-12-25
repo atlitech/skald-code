@@ -11,8 +11,10 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { hasPassedCheck, REQUIRED_CHECK } from "./fork-release-guard.ts";
 import { shardedTestFiles } from "./lib/sharded-tests.ts";
@@ -277,7 +279,10 @@ const PackageScripts = Schema.fromJsonString(
 );
 const decodePackageScripts = Schema.decodeEffect(PackageScripts);
 
-/** Repository-relative directories of the tracked packages that have a `test` script. */
+// A task has a `command`; the Vitest options beside it, also named `test`, do not.
+const TEST_TASK = /\btest: \{\s*command:/;
+
+/** Repository-relative directories of the tracked packages with a `test` script or Vite+ task. */
 const testedPackageDirs = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const manifests = (yield* read("git", [
@@ -292,9 +297,15 @@ const testedPackageDirs = Effect.gen(function* () {
   const dirs = yield* Effect.forEach(manifests, (manifest) =>
     fs.readFileString(manifest).pipe(
       Effect.flatMap(decodePackageScripts),
-      Effect.map((pkg) =>
-        pkg.scripts?.test === undefined ? undefined : manifest.slice(0, -"package.json".length),
-      ),
+      Effect.flatMap((pkg) => {
+        const dir = manifest.slice(0, -"package.json".length);
+        if (pkg.scripts?.test !== undefined) return Effect.succeed(dir);
+        const config = `${dir}vite.config.ts`;
+        return fs.exists(config).pipe(
+          Effect.flatMap((exists) => (exists ? fs.readFileString(config) : Effect.succeed(""))),
+          Effect.map((source) => (TEST_TASK.test(source) ? dir : undefined)),
+        );
+      }),
       Effect.mapError((cause) => new ForkCheckError({ detail: `unreadable ${manifest}`, cause })),
     ),
   );

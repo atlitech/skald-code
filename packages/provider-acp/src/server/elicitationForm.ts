@@ -1,7 +1,5 @@
-import type {
-  OrchestrationV2UserInputQuestion,
-  ProviderUserInputAnswers,
-} from "@t3tools/contracts";
+import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { mcpElicitationForm } from "@t3tools/provider-core/server/mcpElicitationForm";
 import type * as EffectAcpSchema from "effect-acp/compat";
 

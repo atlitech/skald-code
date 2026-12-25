@@ -1,4 +1,5 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { buildThreadGrouping } from "@t3tools/client-runtime/state/thread-grouping";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

@@ -17,24 +17,23 @@ export function CollapsibleSectionHeader({
   accessory,
   ...buttonProps
 }: Omit<ComponentProps<"button">, "className" | "style" | "aria-expanded"> & {
-  expanded: boolean;
+  expanded?: boolean | undefined;
   tone?: keyof typeof tones;
   variant?: "default" | "panel";
   size?: "default" | "compact";
   accessory?: ReactNode;
 }) {
-  return (
-    <button
-      {...buttonProps}
-      type="button"
-      aria-expanded={expanded}
-      className={cn(
-        "flex w-full cursor-pointer items-center gap-2 rounded-md text-left font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-        size === "compact" ? "h-6 text-2xs pointer-coarse:h-11" : "h-8 text-xs",
-        variant === "panel" ? "ps-2 pe-2.5" : "px-2",
-        tones[tone].label,
-      )}
-    >
+  const className = cn(
+    "flex w-full items-center gap-2 rounded-md text-left font-medium",
+    size === "compact" ? "h-6 text-2xs pointer-coarse:h-11" : "h-8 text-xs",
+    expanded !== undefined
+      ? "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      : "select-none",
+    variant === "panel" ? "ps-2 pe-2.5" : "px-2",
+    tones[tone].label,
+  );
+  const content = (
+    <>
       <span className="min-w-0 truncate">{children}</span>
       <span
         aria-hidden
@@ -42,10 +41,20 @@ export function CollapsibleSectionHeader({
         className={cn("h-px min-w-2 flex-1", tones[tone].line, accessory && "invisible")}
       />
       {accessory}
-      <ChevronDownIcon
-        aria-hidden
-        className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
-      />
+      {expanded !== undefined ? (
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+        />
+      ) : null}
+    </>
+  );
+  if (expanded === undefined) {
+    return <div className={className}>{content}</div>;
+  }
+  return (
+    <button {...buttonProps} type="button" aria-expanded={expanded} className={className}>
+      {content}
     </button>
   );
 }

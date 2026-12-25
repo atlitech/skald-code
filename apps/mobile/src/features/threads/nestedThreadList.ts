@@ -1,12 +1,12 @@
 import { buildThreadGrouping } from "@t3tools/client-runtime/state/thread-grouping";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-
 import {
   buildThreadListItems,
   buildThreadListRowItems,
-  type ThreadListRowItem,
-} from "./threadList";
+} from "@t3tools/client-runtime/state/thread-list";
+
+import type { ThreadListRowItem } from "./threadList";
 
 export type ThreadGrouping = ReturnType<typeof buildThreadGrouping<EnvironmentThreadShell>>;
 
