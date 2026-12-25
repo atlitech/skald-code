@@ -279,7 +279,10 @@ const PackageScripts = Schema.fromJsonString(
 );
 const decodePackageScripts = Schema.decodeEffect(PackageScripts);
 
-/** Repository-relative directories of the tracked packages that have a `test` script. */
+// A task has a `command`; the Vitest options beside it, also named `test`, do not.
+const TEST_TASK = /\btest: \{\s*command:/;
+
+/** Repository-relative directories of the tracked packages with a `test` script or Vite+ task. */
 const testedPackageDirs = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const manifests = (yield* read("git", [
@@ -294,9 +297,15 @@ const testedPackageDirs = Effect.gen(function* () {
   const dirs = yield* Effect.forEach(manifests, (manifest) =>
     fs.readFileString(manifest).pipe(
       Effect.flatMap(decodePackageScripts),
-      Effect.map((pkg) =>
-        pkg.scripts?.test === undefined ? undefined : manifest.slice(0, -"package.json".length),
-      ),
+      Effect.flatMap((pkg) => {
+        const dir = manifest.slice(0, -"package.json".length);
+        if (pkg.scripts?.test !== undefined) return Effect.succeed(dir);
+        const config = `${dir}vite.config.ts`;
+        return fs.exists(config).pipe(
+          Effect.flatMap((exists) => (exists ? fs.readFileString(config) : Effect.succeed(""))),
+          Effect.map((source) => (TEST_TASK.test(source) ? dir : undefined)),
+        );
+      }),
       Effect.mapError((cause) => new ForkCheckError({ detail: `unreadable ${manifest}`, cause })),
     ),
   );
