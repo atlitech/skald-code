@@ -4,8 +4,9 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
-import { Socket } from "effect/socket";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Socket from "effect/socket/Socket";
 
 // /ws serves only clients that speak orchestration protocol 2.
 const ORCHESTRATION_PROTOCOL_QUERY_PARAM = "orchestrationProtocol";

@@ -8,9 +8,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
-import { FetchHttpClient } from "effect/http";
-import { Socket } from "effect/socket";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Socket from "effect/socket/Socket";
 
 import { threadCreateCommand } from "../linux-admission/create-threads.ts";
 import { decodeFixtures, type FixtureThread } from "../linux-admission/fixtures.ts";

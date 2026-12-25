@@ -1,8 +1,8 @@
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import type {
   OrchestrationV2UserInputAnswerConstraints,
   OrchestrationV2UserInputQuestion,
-  ProviderUserInputAnswers,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   breaksTextConstraints,
   describeUserInputConstraints,

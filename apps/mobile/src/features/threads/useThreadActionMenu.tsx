@@ -1,9 +1,14 @@
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
-import { CommandId, isListedThreadLineage } from "@t3tools/contracts";
+import {
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
+} from "@t3tools/client-runtime/state/thread-list";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -29,7 +34,6 @@ import {
   threadMenuActionRequiresOperate,
   type ThreadActionMenuState,
 } from "./thread-action-menu";
-import { resolveThreadListSnoozeMenuSelection, resolveThreadListSnoozePresets } from "./threadList";
 import type { ThreadMoveDestination } from "./threadOrder";
 
 type ThreadAction = (thread: EnvironmentThreadShell) => void;
@@ -140,7 +144,7 @@ export function useThreadActionMenu(input: {
     : [];
 
   const handleAction = useCallback(
-    (id: string) => {
+    (id: string, displayedPresets: typeof presets = presets) => {
       if (!thread || (!state.canOperate && threadMenuActionRequiresOperate(id))) return;
       switch (id) {
         case "group-thread":
@@ -216,15 +220,13 @@ export function useThreadActionMenu(input: {
           setCustomSnoozeOpen(true);
           return;
       }
-      const selection = resolveThreadListSnoozeMenuSelection(
-        {
-          event: id,
-          displayedPresets: presets,
-          now: new Date(),
-          presets: input.snoozePresets,
-        },
-        m,
-      );
+      const selection = resolveThreadListSnoozeMenuSelection({
+        event: id,
+        displayedPresets,
+        now: new Date(),
+        presets: input.snoozePresets,
+        resolve: m,
+      });
       if (selection._tag === "selected")
         actions.snoozeThread(thread, selection.preset.snoozedUntil);
       else if (selection._tag === "expired")
@@ -251,8 +253,10 @@ export function useThreadActionMenu(input: {
     menuActions,
     snoozePresetActions: buildThreadSnoozeMenuActions(presets, m),
     handleAction,
-    handleMenuAction: ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) =>
-      handleAction(nativeEvent.event),
+    handleMenuAction: (
+      { nativeEvent }: { readonly nativeEvent: { readonly event: string } },
+      displayedPresets?: typeof presets,
+    ) => handleAction(nativeEvent.event, displayedPresets),
     customSnoozeSheet:
       customSnoozeOpen && thread ? (
         <CustomSnoozeSheet

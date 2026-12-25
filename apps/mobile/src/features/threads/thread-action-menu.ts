@@ -6,7 +6,7 @@ import { mSource as m } from "gt-react-native";
 import { type MessageResolver } from "../../i18n/messages";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { getThreadListNewBranchMenuTitle } from "./thread-list-row-appearance";
-import { layoutThreadListRowMenuActions } from "./threadList";
+import { layoutThreadListRowMenuActions } from "@t3tools/client-runtime/state/thread-list";
 
 export interface ThreadActionMenuState {
   readonly nested: boolean;

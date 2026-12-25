@@ -1,12 +1,11 @@
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
-import { requestGuarded, runStreamGuarded } from "../rpc/client.ts";
-import { EnvironmentSupervisor } from "../connection/supervisor.ts";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
-import type { RpcSession } from "../rpc/session.ts";
-import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  ThreadId,
+  CommandId,
+  EnvironmentId,
+  ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -17,21 +16,26 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
-  ThreadId,
-  CommandId,
-  EnvironmentId,
-  ScheduledTaskId,
-  WS_METHODS,
   type AuthSessionState,
-  type PeerLinkSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { requestGuarded, runStreamGuarded } from "../rpc/client.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import type { RpcSession } from "../rpc/session.ts";
+import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";

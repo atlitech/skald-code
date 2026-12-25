@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProviderThreadId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isT3McpServer } from "@t3tools/shared/agentTools";
@@ -35,8 +36,8 @@ export type McpSignInTarget =
       readonly providerThreadId: ProviderThreadId;
       readonly server: string;
     }
-  /** One of the environment's own servers, signed in from Settings → Tools; T3 keeps it. */
-  | { readonly gateway: true; readonly server: string };
+  /** A server of the environment's or a project's, signed in from Settings → Tools; T3 keeps it. */
+  | { readonly gateway: true; readonly server: string; readonly projectId?: ProjectId };
 
 /**
  * Signs an agent's MCP server in from the notice that says it needs one, or one of the
@@ -46,6 +47,7 @@ export type McpSignInTarget =
 export function McpSignInSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly target: McpSignInTarget;
+  readonly onShown?: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -80,6 +82,10 @@ export function McpSignInSheet(props: {
   });
   const target = props.target;
   const gateway = "gateway" in target;
+  const gatewayInput = {
+    server,
+    ...(gateway && target.projectId !== undefined ? { projectId: target.projectId } : {}),
+  };
   const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
@@ -98,9 +104,10 @@ export function McpSignInSheet(props: {
   const [error, setError] = useState<string | null>(null);
   // A result that lands after the sheet closed must not open a browser or report anything.
   const closed = useRef(false);
+  const [open, setOpen] = useState(true);
   const close = () => {
     closed.current = true;
-    props.onClose();
+    setOpen(false);
   };
 
   const failed = (result: AtomCommandResult<unknown, unknown> & { readonly _tag: "Failure" }) => {
@@ -122,7 +129,7 @@ export function McpSignInSheet(props: {
     if (page === null) {
       const callbackOrigin = connection._tag === "Some" ? connection.value.httpBaseUrl : undefined;
       const result = gateway
-        ? await startGateway({ environmentId: props.environmentId, input: { server } })
+        ? await startGateway({ environmentId: props.environmentId, input: gatewayInput })
         : await start({
             environmentId: props.environmentId,
             input: {
@@ -167,7 +174,7 @@ export function McpSignInSheet(props: {
     const result = gateway
       ? await completeGateway({
           environmentId: props.environmentId,
-          input: { server, callbackUrl: pasted },
+          input: { ...gatewayInput, callbackUrl: pasted },
         })
       : await complete({
           environmentId: props.environmentId,
@@ -180,7 +187,15 @@ export function McpSignInSheet(props: {
   };
 
   return (
-    <Sheet title={gt`Sign in to ${{ server }}`} onClose={close}>
+    <Sheet
+      title={gt`Sign in to ${{ server }}`}
+      open={open}
+      onShown={props.onShown}
+      onClose={() => {
+        closed.current = true;
+        props.onClose();
+      }}
+    >
       <ScrollView
         className="flex-1 bg-sheet-solid"
         contentInsetAdjustmentBehavior="automatic"

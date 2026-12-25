@@ -93,13 +93,12 @@ describe("Codex MCP elicitation approvals", () => {
 
   it("sends forms with real input fields to the form instead of an approval card", () => {
     NodeAssert.equal(mcpElicitationNeedsForm(request), false);
-    const fields: ReadonlyArray<EffectCodexSchema.McpServerElicitationRequestParams__McpElicitationPrimitiveSchema> =
-      [
-        { type: "string", format: "email" },
-        { type: "integer", default: 3 },
-        { type: "string", enum: ["red", "blue"] },
-        { type: "string", enum: ["always", "never"] },
-      ];
+    const fields: ReadonlyArray<EffectCodexSchema.McpElicitationPrimitiveSchema> = [
+      { type: "string", format: "email" },
+      { type: "integer", default: 3 },
+      { type: "string", enum: ["red", "blue"] },
+      { type: "string", enum: ["always", "never"] },
+    ];
     for (const field of fields) {
       NodeAssert.equal(
         mcpElicitationNeedsForm({

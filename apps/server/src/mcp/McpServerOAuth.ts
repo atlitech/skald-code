@@ -1,4 +1,4 @@
-import { ProviderMcpSignInError } from "@t3tools/contracts";
+import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import { oauthCallbackUrl, pastedUrl } from "@t3tools/shared/oauthCallback";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -14,7 +14,11 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest, HttpServer } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
