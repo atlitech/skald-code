@@ -105,7 +105,10 @@ const makeUpdatedHome = Effect.fn("test.make_updated_home")(function* (options?:
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-recover-test-" });
+  // macOS temp paths go through a link, and a repointed launcher is reported by its real path.
+  const root = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "t3-recover-test-" }),
+  );
   const baseDir = path.join(root, "home");
   const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
   yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });

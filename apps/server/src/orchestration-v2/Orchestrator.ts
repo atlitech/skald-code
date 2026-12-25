@@ -3306,7 +3306,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       if (yield* discardObsoleteNativeQueuedRuns(projection)) {
-        projection = yield* readCommandProjection(threadId);
+        projection = yield* readCommandProjection(threadId, recentRuns);
       }
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
@@ -20279,7 +20279,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     for (const threadId of switchedThreadIds) {
-      const projection = yield* getProjectionWithPendingEvents(threadId, events);
+      const stored = yield* projectionStore
+        .getThreadRecords(threadId, ["runs"], { runStatuses: ["queued"] })
+        .pipe(
+          // A thread this command creates has no queued wake to outlive its provider.
+          Effect.catchTags({
+            ProjectionStoreThreadNotFoundError: () => Effect.succeed({ runs: [] }),
+          }),
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+        );
+      if (stored.runs.length === 0) continue;
+      const projection = yield* getProjectionWithPendingEvents(threadId, events, {
+        omitOlderCompletedRuns: true,
+        keepRunIds: [],
+      });
       for (const run of projection.runs) {
         if (run.status !== "queued" || !isObsoleteNativeQueuedRun(projection, run)) continue;
         yield* dispatchQueuedRunCancel(

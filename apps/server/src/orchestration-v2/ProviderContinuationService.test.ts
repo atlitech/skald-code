@@ -609,11 +609,17 @@ describe("ProviderContinuationService", () => {
         yield* send("closing", "start_immediately");
         yield* send("queued", "queue_after_active");
         yield* TestClock.adjust("1 second");
-        const closing = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const { runs, providerThreads } = yield* orchestrator.getThreadProjection(threadId);
+        const closing = runs[0]!;
         const wakeQueued = yield* awaitEvent(
           (event) => event.type === "run.created" && event.payload.ordinal === 3,
         );
-        yield* requests.offer({ threadId, providerThreadId, driver, detail: null });
+        yield* requests.offer({
+          threadId,
+          providerThreadId: providerThreads[0]!.id,
+          driver,
+          detail: null,
+        });
         yield* Fiber.join(wakeQueued);
 
         const now = yield* DateTime.now;

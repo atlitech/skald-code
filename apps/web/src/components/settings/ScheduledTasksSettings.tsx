@@ -1811,8 +1811,8 @@ function ScheduledTaskEditorForm({
   const modelOptionsByInstance = getCustomModelOptionsByInstance(
     settings,
     providers,
-    activeInstanceId,
-    activeModel,
+    shownInstanceId,
+    shownModel,
     { keepHiddenSelection: true },
   );
 

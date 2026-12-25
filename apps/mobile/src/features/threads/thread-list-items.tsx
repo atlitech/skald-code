@@ -1823,13 +1823,19 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   // The window is inclusive, so wake just past it.
   const snoozeGateNowMs = useNowAfter(snoozeGateExpiryMs === null ? null : snoozeGateExpiryMs + 1);
   const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
-  const swipeActions = resolveThreadListSwipeActions({
-    variant,
-    settlementSupported: props.settlementSupported,
-    snoozeSupported: props.snoozeSupported,
-    snoozable: canSnooze(thread, { now: snoozeGateNow }),
-    snoozed: snoozedRow,
-  });
+  const snoozable = canSnooze(thread, { now: snoozeGateNow });
+  // The compiler keeps `defaultAction` memoized only if this is frozen before the row reads it.
+  const swipeActions = useMemo(
+    () =>
+      resolveThreadListSwipeActions({
+        variant,
+        settlementSupported: props.settlementSupported,
+        snoozeSupported: props.snoozeSupported,
+        snoozable,
+        snoozed: snoozedRow,
+      }),
+    [variant, props.settlementSupported, props.snoozeSupported, snoozable, snoozedRow],
+  );
   // List minute ticks skip unchanged rows, so a touch or swipe brings the snooze times up to date.
   const [touchedSnoozeMinute, setTouchedSnoozeMinute] = useState<string | null>(null);
   const listSnoozeMinute = props.snoozePresetMinute;
