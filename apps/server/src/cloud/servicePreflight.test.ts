@@ -370,6 +370,7 @@ it.effect.each([
       restartCommand: "t3 service restart --base-dir /home/me/.t3",
     },
     "Run `t3 service restart --base-dir /home/me/.t3`",
+    true,
   ],
   [
     "an old launcher whose service would start an old launcher again",
@@ -379,13 +380,25 @@ it.effect.each([
       restartCommand: "t3 service restart --base-dir /home/me/.t3",
     },
     "The running t3@0.1.17-nightly.20261217.6347 service launcher cannot update safely.",
+    true,
+  ],
+  [
+    "an unverified running launcher whose installed service starts a safe one",
+    {
+      runningLauncherVersion: null,
+      nextLauncherVersion: "0.1.18-nightly.20261223.6656",
+      restartCommand: "t3 service restart",
+    },
+    "Run `t3 service restart`",
+    false,
   ],
   [
     "an unverified running launcher",
     { runningLauncherVersion: null },
     "Could not verify that the running service launcher can update safely.",
+    false,
   ],
-] as const)("blocks %s with short copy and a More info link", ([, trial, prefix]) =>
+] as const)("blocks %s with short copy and a More info link", ([, trial, prefix, untilRestart]) =>
   Effect.gen(function* () {
     const result = yield* runServicePreflight({
       databasePath: "/missing/statev2.sqlite",
@@ -397,6 +410,7 @@ it.effect.each([
     expect(result.status).toBe("blocked");
     if (result.status !== "blocked") return;
     const moreInfo = `More info: ${updatingTroubleshootingUrl("update-refused-old-service-launcher")}`;
+    expect(result.untilRestart).toBe(untilRestart);
     expect(result.reason.startsWith(prefix)).toBe(true);
     expect(result.reason).toContain("nothing was changed");
     expect(result.reason.endsWith(moreInfo)).toBe(true);
