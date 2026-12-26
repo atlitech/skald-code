@@ -469,6 +469,7 @@ it.layer(
         const target = NodePath.join(installHome, "bin", fixture.command);
         NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
         NodeFS.symlinkSync(realBinary, target);
+        if (fixture.install === "npm") writeExecutable(NodePath.join(installHome, "bin", "npm"));
         const wrapper = NodePath.join(tempDir, `${fixture.command}-hub`);
         writeExecutable(wrapper);
         const config =
@@ -497,7 +498,7 @@ it.layer(
         });
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(resolver, {
           binaryPath: wrapper,
-          env: { PATH: "" },
+          env: { PATH: fixture.install === "npm" ? NodePath.dirname(target) : "" },
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
         expect(capabilities.update).toMatchObject(
