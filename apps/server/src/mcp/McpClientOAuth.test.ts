@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import clientMetadata from "../../../../oauth/mcp-client-metadata.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
@@ -30,6 +31,7 @@ const oauthServer = (
     readonly tokenEndpointBase?: string;
     readonly authorizationServer?: string;
     readonly issuer?: string;
+    readonly cimdOnly?: boolean;
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
@@ -95,7 +97,9 @@ const oauthServer = (
                   issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
-                  registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  ...(options.cimdOnly
+                    ? { client_id_metadata_document_supported: true }
+                    : { registration_endpoint: `${options.tokenEndpointBase ?? base}/register` }),
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
@@ -200,6 +204,30 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     };
     assert.isUndefined(yield* oauth.accessToken(moved));
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "signs in with the published client metadata and loopback redirect on a CIMD-only server",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer({ cimdOnly: true });
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "skald",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const { authorizationUrl } = yield* oauth.start(server);
+      const params = new URL(authorizationUrl).searchParams;
+      assert.strictEqual(params.get("client_id"), clientMetadata.client_id);
+      const redirect = new URL(params.get("redirect_uri")!);
+      assert.isNotEmpty(redirect.port);
+      redirect.port = "";
+      assert.include(clientMetadata.redirect_uris, redirect.href);
+
+      yield* oauth.complete(server, approve(authorizationUrl).toString());
+      assert.strictEqual(yield* oauth.accessToken(server), "second");
+      assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token"]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("refuses a sign-in whose token endpoint is plain HTTP off this machine", () =>
