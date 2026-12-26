@@ -70,6 +70,10 @@ export type ServicePreflightResult =
       readonly status: "blocked";
       readonly version: string;
       readonly reason: string;
+      /** Checking again gives the same answer until the service restarts. Clients stop offering the
+          release, so it is false when a probe or read failed or the answer can change. Undefined
+          from releases that predate it. */
+      readonly untilRestart: boolean | undefined;
     };
 
 /**
@@ -203,6 +207,7 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
         `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
         "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
       ].join(" "),
+      untilRestart: true,
     };
     return blocked;
   }
@@ -214,6 +219,8 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
     running !== undefined &&
     (running === null || !rollsBackSafely(running))
   ) {
+    // A launcher probe that timed out can succeed on the next try.
+    const untilRestart = running !== null;
     const moreInfo = `More info: ${updatingTroubleshootingUrl("update-refused-old-service-launcher")}`;
     // A committed remote update already repointed the service; only its old launcher still runs.
     // The command comes first because web cuts long errors short.
@@ -222,6 +229,7 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
         status: "blocked",
         version,
         reason: `Run \`${trial.restartCommand}\` on the server, then update again. The service still runs an old launcher; nothing was changed. ${moreInfo}`,
+        untilRestart,
       };
     }
     return {
@@ -234,6 +242,7 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
         "Update manually on the server; nothing was changed.",
         moreInfo,
       ].join(" "),
+      untilRestart,
     };
   }
 
@@ -243,11 +252,14 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
       status: "blocked",
       version,
       reason: `Could not read this database to confirm t3@${version} supports it.`,
+      untilRestart: false,
     };
   }
-  if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
+  if ("message" in recorded) {
+    return { status: "blocked", version, reason: recorded.message, untilRestart: false };
+  }
   const { reason, latest = 0 } = checkMigrationHistory(recorded);
-  if (reason) return { status: "blocked", version, reason };
+  if (reason) return { status: "blocked", version, reason, untilRestart: true };
 
   if (trial !== undefined && latest < BUILD_MIGRATION_HEAD) {
     const { launcherVersion, lastUpdate, liveBytes } = trial;
@@ -265,6 +277,7 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
     ) {
       return {
         status: "blocked",
+        untilRestart: true,
         version,
         reason: [
           `The background service still runs the service launcher from t3@${launcherVersion}, which rolls an update back if it is not ready within 2 minutes.`,
@@ -276,6 +289,7 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
     if (lastUpdate?.status === "rolled-back" && lastUpdate.reason === "prepared-timeout") {
       return {
         status: "blocked",
+        untilRestart: true,
         version,
         reason: [
           "The last update from the app was rolled back because the server was not ready in time.",
@@ -293,6 +307,7 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
       return {
         status: "blocked",
         version,
+        untilRestart: false,
         reason: [
           `Upgrading this ${Math.round(liveBytes / 1024 ** 3)} GiB database to t3@${version} is likely to take more than 30 minutes.`,
           "The background service's launcher does not confirm that it waits that long, so the update could be rolled back.",
@@ -312,6 +327,7 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
       Effect.succeed<ServicePreflightResult>({
         status: "blocked",
         version,
+        untilRestart: false,
         reason: `t3@${version} cannot run on this server's data: migration of a copy of the existing database failed: ${failureMessage(cause)}`,
       }),
     ),
@@ -474,7 +490,12 @@ function decodeServicePreflightResult(
     typeof record.version === "string" &&
     typeof record.reason === "string"
   ) {
-    return { status: "blocked", version: record.version, reason: record.reason };
+    return {
+      status: "blocked",
+      version: record.version,
+      reason: record.reason,
+      untilRestart: typeof record.untilRestart === "boolean" ? record.untilRestart : undefined,
+    };
   }
   return undefined;
 }
@@ -542,6 +563,7 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
       return yield* new PinnedRuntimePreflightBlockedError({
         version: input.targetVersion,
         reason: preflight.reason,
+        untilRestart: preflight.untilRestart,
       });
     }
   },

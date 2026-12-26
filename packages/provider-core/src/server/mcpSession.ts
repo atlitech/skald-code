@@ -1,4 +1,4 @@
-import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import type { ResolvedMcpServer, ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -106,7 +106,11 @@ export interface McpProviderSessionConfig {
   /** Registers an additional HTTP MCP server (such as a workspace plugin) and returns its proxy URL. */
   readonly registerProxyTarget?: (target: McpProxiedHttpTarget) => string;
   readonly mcpProject?:
-    | { readonly id: ProjectId; readonly servers: ReadonlySet<string> }
+    | {
+        readonly id: ProjectId;
+        readonly servers: ReadonlySet<string>;
+        readonly toolOverrides?: ThreadToolOverrides | undefined;
+      }
     | undefined;
   /**
    * MCP gateway: whether T3 must sign this routed server in again before it can serve it.

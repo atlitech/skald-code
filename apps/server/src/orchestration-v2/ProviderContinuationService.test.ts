@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Notification,
@@ -107,25 +108,30 @@ const makeGuard = Effect.fnUntraced(function* () {
   return { capture };
 });
 
+const startProviderThread = Effect.fnUntraced(function* () {
+  yield* createThread(threadId);
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("start"),
+    threadId,
+    messageId: MessageId.make("message:start"),
+    text: "start",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const owner = (yield* orchestrator.getThreadProjection(threadId)).providerThreads[0]!;
+  return { orchestrator, owner };
+});
+
 describe("ProviderContinuationService", () => {
   it.effect.each(["message_text", "adapter_buffered"] as const)(
     "preserves the adapter's message id and ownership for %s wakes",
     (delivery) =>
       Effect.gen(function* () {
-        yield* createThread(threadId);
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("start"),
-          threadId,
-          messageId: MessageId.make("message:start"),
-          text: "start",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const owner = (yield* orchestrator.getThreadProjection(threadId)).providerThreads[0]!;
+        const { orchestrator, owner } = yield* startProviderThread();
         const notification: OrchestrationV2Notification = {
           source: { kind: "monitor" },
           outcome: "updated",
@@ -158,6 +164,45 @@ describe("ProviderContinuationService", () => {
         assert.equal(message.text, "Delegated task completed.");
         assert.deepEqual(message.notification, notification);
       }).pipe(Effect.provide(harnessLayer(`continuation-${delivery}`)), Effect.scoped),
+  );
+
+  it.effect("shortens an over-limit buffered wake and still refuses an over-limit prompt", () =>
+    Effect.gen(function* () {
+      const { orchestrator, owner } = yield* startProviderThread();
+      const detail = "report ".repeat(20_000);
+      const promptRefused = yield* Deferred.make<void>();
+      const wakeRefused = yield* Deferred.make<void>();
+      const runCreated = yield* awaitEvent(
+        (event) => event.type === "run.created" && event.threadId === threadId,
+      );
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId,
+        providerThreadId: owner.id,
+        driver,
+        detail,
+        delivery: "message_text",
+        clearIfCurrent: () => Deferred.succeed(promptRefused, undefined),
+      });
+      yield* Deferred.await(promptRefused);
+      yield* requests.offer({
+        threadId,
+        providerThreadId: owner.id,
+        driver,
+        detail,
+        clearIfCurrent: () => Deferred.succeed(wakeRefused, undefined),
+      });
+      yield* Effect.raceFirst(Fiber.join(runCreated), Deferred.await(wakeRefused));
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(projection.messages, 2);
+      const message = projection.messages[1]!;
+      assert.equal(message.creationSource, "provider");
+      assert.equal(projection.runs[1]?.userMessageId, message.id);
+      assert.isAtMost(message.text.length, PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+      assert.isTrue(message.text.startsWith("report report "));
+      assert.include(message.text, "Shortened from 140,000 characters");
+    }).pipe(Effect.provide(harnessLayer("continuation-over-limit")), Effect.scoped),
   );
 
   it.effect(
