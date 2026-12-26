@@ -367,7 +367,7 @@ export interface McpServerOAuthOptions {
   readonly clientMetadataUrl?: string | null | undefined;
 }
 
-function resolveClientMetadataUrl(option: string | null | undefined): string | undefined {
+export function resolveClientMetadataUrl(option?: string | null | undefined): string | undefined {
   if (option === null) return undefined;
   const candidate =
     option ??
