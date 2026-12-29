@@ -5,7 +5,8 @@ Fork-only runbook. `atli` is upstream `main` plus our commits.
 publishes the same self-contained Linux x64 server archive an official release
 ships, so a VM that already runs the official background service can switch to
 our build and keep its T3 Connect link. Each release also carries the signed
-and notarized Mac arm64 desktop app. Mobile delivery uses EAS local builds on CI runners: native Android
+and notarized Mac arm64 desktop app and the unsigned Windows arm64 desktop
+installer. Mobile delivery uses EAS local builds on CI runners: native Android
 releases attach an APK from the same commit; compatible OTA releases link the
 original APK. iOS delivery follows GitHub publication.
 
@@ -179,8 +180,8 @@ gh workflow run fork-server-release.yml -R atlitech/skald-code --ref atli -f ver
 A guard job runs before any build. It refuses a dispatch from any other ref, a
 version whose tag or release already exists, and an `atli` tip without a
 passing `Check` run. Every build checks out the exact commit the guard approved.
-Linux admission, the signed/notarized Mac build, and the full test suite remain
-required release gates.
+Linux admission, the signed/notarized Mac build, the Windows arm64 build, and
+the full test suite remain required release gates.
 
 Mobile planning compares each platform's fingerprint and app version with its
 last **distributed** baseline. A compatible baseline receives OTA; a native
@@ -200,15 +201,16 @@ the original published APK's checksum is checked instead. The publish job upload
 the complete assets and immutable mobile delivery intent to a draft, then publishes
 it. Only afterward may OTA delivery or iOS verification/submission run.
 
-The prerelease contains the Linux archive, Mac desktop assets, `SHA256SUMS`,
-`ADMISSION.json`, and `manifest.json`. A native Android release also attaches its
-new APK. An OTA-only release's manifest and release notes point to the original
-APK's release, filename, URL, digest, source SHA, native build reference, and runtime.
-Referenced bytes are never renamed or attached as a new build. The manifest records
-[verification scope](#verification-scope) for artifacts actually checked in this
-release, and intended mobile delivery rather than speculative success.
+The prerelease contains the Linux archive, Mac and Windows arm64 desktop assets,
+`SHA256SUMS`, `ADMISSION.json`, and `manifest.json`. A native Android release
+also attaches its new APK. An OTA-only release's manifest and release notes
+point to the original APK's release, filename, URL, digest, source SHA, native
+build reference, and runtime. Referenced bytes are never renamed or attached as
+a new build. The manifest records [verification scope](#verification-scope) for
+artifacts actually checked in this release, and intended mobile delivery rather
+than speculative success.
 
-Linux/Mac artifacts retain their build provenance attestations:
+Linux, Mac, and Windows artifacts retain their build provenance attestations:
 
 ```sh
 gh attestation verify t3-0.0.46-atli.1-linux-x64.tar.gz -R atlitech/skald-code
@@ -260,18 +262,20 @@ of 2026-10-06:
   archive over data the prior release wrote, upgrades and runs it, and reads
   that data back; the release's `ADMISSION.json` names the version and the
   archive's sha256 it admitted.
-- **Mac arm64 desktop app** and **Android arm64-v8a APK**: build-checked but
-  runtime-unverified. Their jobs check the built package's identity (the Mac
-  app's bundle identifier, version, and signature; the APK's public config,
-  package, certificate, native number, and embedded update metadata) and never run it.
-  An OTA-only Android release references a previously verified APK; it adds no new
-  APK verification-scope entry and makes no claim to have rebuilt or run that APK.
+- **Mac arm64 desktop app**, **Windows arm64 desktop app**, and **Android arm64-v8a APK**:
+  build-checked but runtime-unverified. Their jobs check the built package's
+  identity (the Mac app's bundle identifier, version, and signature; the Windows
+  app's arm64 PE binaries, version, and embedded fork update feed; the APK's
+  public config, package, certificate, native number, and embedded update
+  metadata) and never run it. An OTA-only Android release references a
+  previously verified APK; it adds no new APK verification-scope entry and makes
+  no claim to have rebuilt or run that APK.
 
 `manifest.json` records this as `verificationScope`: the decision, and one
 entry per asset with its status, `runtimeVerified`, and the job and step of
 each check. The publish job writes it only when `ADMISSION.json` admits the
-release's own Linux archive, refuses a scope that marks the Mac or Android
-package runtime-verified, and writes the release notes from it.
+release's own Linux archive, refuses a scope that marks the Mac, Windows, or
+Android package runtime-verified, and writes the release notes from it.
 
 To read a release's scope, download its `manifest.json` and `ADMISSION.json`
 and run the checker from an `atli` checkout:
@@ -428,6 +432,42 @@ hdiutil detach /tmp/t3-dmg
 codesign --force --deep --sign - "Skald Code.app"
 ```
 
+## Installing the Windows desktop app
+
+Every release carries the Windows arm64 desktop installer, Skald Code
+(`tech.atli.skaldcode`), as an NSIS `.exe` with the same version as the server.
+It is cross-built on Ubuntu and currently **unsigned** (no Azure Trusted Signing
+is configured on the fork). Download it and verify its checksum and attestation
+before running:
+
+```powershell
+gh release download v0.0.46-atli.2 -R atlitech/skald-code -p 'T3-Code-*-arm64.exe' -p SHA256SUMS
+Get-FileHash .\T3-Code-0.0.46-atli.2-arm64.exe -Algorithm SHA256
+Select-String 'T3-Code-0.0.46-atli.2-arm64.exe' .\SHA256SUMS
+gh attestation verify .\T3-Code-0.0.46-atli.2-arm64.exe -R atlitech/skald-code
+```
+
+Because the installer is unsigned, Windows Defender SmartScreen displays an
+"Unknown publisher" prompt (**More info → Run anyway**). Machines with Windows
+Smart App Control enforced block unsigned installers until code signing is
+added.
+
+The installer uses `tech.atli.skaldcode` for its NSIS identity and Windows
+AppUserModelID, separate from upstream T3 Code. Each release also includes
+`atli.yml` and the `.exe.blockmap`, checked by CI against the installer's size
+and SHA-512 before publication so installed Windows arm64 builds receive in-app
+updates on the `atli` channel (keep **Settings → About → Update track** on
+Stable). The Windows arm64 build does not embed an offline Linux arm64 WSL
+runtime archive.
+
+To build the same unsigned installer locally from `atli`:
+
+```powershell
+Copy-Item .env.example .env
+$env:T3CODE_DESKTOP_VERSION = "0.0.46-atli.2"
+vp run dist:desktop:win:arm64
+```
+
 ## Installing the personal Android app
 
 Use the Android link in the release notes. For native delivery it points to the
@@ -566,9 +606,11 @@ watch.
 
 ## Updates offered by clients
 
-OTA-enabled Mac builds check `atlitech/skald-code`'s `atli` channel. The update
-button downloads the signed ZIP and restarts the app when requested. **Update
-everything** can bring the connected Linux server to the same release first.
+OTA-enabled Mac and Windows desktop builds check `atlitech/skald-code`'s `atli`
+channel. The update button downloads the release payload (`atli-mac.yml` ZIP on
+Mac, `atli.yml` NSIS installer on Windows) and restarts the app when requested.
+**Update everything** can bring the connected Linux server to the same release
+first.
 
 On an updated fork server, plain `t3 update` discovers the newest published
 `-atli.N` release and downloads it from the fork. Existing servers need one

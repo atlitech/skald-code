@@ -33,6 +33,12 @@ const PLATFORMS = [
   { platform: "linux", arch: "x64", label: "Linux x64 server", runtimeVerified: true },
   { platform: "darwin", arch: "arm64", label: "Mac arm64 desktop app", runtimeVerified: false },
   {
+    platform: "win32",
+    arch: "arm64",
+    label: "Windows arm64 desktop app",
+    runtimeVerified: false,
+  },
+  {
     platform: "android",
     arch: "arm64-v8a",
     label: "Android arm64-v8a APK",
@@ -105,8 +111,8 @@ export const buildReleaseNotes = Effect.fn("buildReleaseNotes")(function* (
     ...lines,
     "",
     manifest.mobile?.android.mode === "ota"
-      ? `Mac is build-checked but runtime-unverified. The Android baseline retains its original release's verification scope. See ${decision.runbook}.`
-      : `Mac and Android are build-checked but runtime-unverified by the ${decision.by} decision of ${decision.date}: ${decision.text} See ${decision.runbook}.`,
+      ? `Mac and Windows are build-checked but runtime-unverified. The Android baseline retains its original release's verification scope. See ${decision.runbook}.`
+      : `Mac, Windows, and Android are build-checked but runtime-unverified by the ${decision.by} decision of ${decision.date}: ${decision.text} See ${decision.runbook}.`,
     "",
     ...(manifest.mobile
       ? [

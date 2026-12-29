@@ -19,6 +19,11 @@ const dmg = {
   size: 91011,
   sha256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
 };
+const win = {
+  file: "T3-Code-0.0.46-atli.4-arm64.exe",
+  size: 101112,
+  sha256: "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+};
 const apk = {
   file: "T3-Code-0.0.46-atli.4-android-arm64-v8a.apk",
   size: 121314,
@@ -35,7 +40,7 @@ const admission: AdmissionRecord = {
 };
 
 const published = Effect.map(
-  buildReleaseManifest({ commit, version, files: [linux, dmg, apk], admission }),
+  buildReleaseManifest({ commit, version, files: [linux, dmg, win, apk], admission }),
   (release) => JSON.parse(release.manifestJson),
 );
 
@@ -68,6 +73,7 @@ it.effect("prints each platform's scope for a matching pair", () =>
       `linux x64 ${linux.file}: runtime-verified by ADMISSION.json (version ${version}, sha256 ${linux.sha256}); checks: admission "Upgrade from the prior release and check the candidate"`,
       `android arm64-v8a ${apk.file}: build-checked, runtime-unverified (owner decision 2026-10-06); checks: build-android "Check public config", build-android "Check APK identity"`,
       `darwin arm64 ${dmg.file}: build-checked, runtime-unverified (owner decision 2026-10-06); checks: build-mac "Check the app's bundle identifier, version, and signature"`,
+      `win32 arm64 ${win.file}: build-checked, runtime-unverified (owner decision 2026-10-06); checks: build-win "Check the Windows app's identity and update feed"`,
     ]);
   }),
 );
@@ -113,10 +119,10 @@ it.effect("fails when the manifest has no verificationScope", () =>
   }),
 );
 
-it.effect("fails on a hand-edited manifest marking Mac or Android runtime-verified", () =>
+it.effect("fails on a hand-edited manifest marking Mac, Windows, or Android runtime-verified", () =>
   Effect.gen(function* () {
     const manifest = yield* published;
-    for (const platform of ["darwin", "android"]) {
+    for (const platform of ["darwin", "win32", "android"]) {
       for (const edit of [
         (entry: Record<string, unknown>) => ({
           ...entry,
@@ -302,7 +308,7 @@ it.effect("checks an OTA reference without inventing an Android verification ent
     const release = yield* buildReleaseManifest({
       commit,
       version,
-      files: [linux, dmg],
+      files: [linux, dmg, win],
       admission,
       mobile: {
         channel: "personal-production",

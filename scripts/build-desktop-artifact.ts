@@ -2955,7 +2955,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: platform === "mac" ? DESKTOP_APP_ID : "com.t3tools.t3code",
+    appId: platform === "mac" || platform === "win" ? DESKTOP_APP_ID : "com.t3tools.t3code",
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
