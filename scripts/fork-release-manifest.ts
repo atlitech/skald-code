@@ -26,7 +26,7 @@ export const MANIFEST_FILE = "manifest.json";
 export const FORK_SCOPE_DECISION = {
   by: "owner",
   date: "2026-10-06",
-  text: "Fork releases run only the Linux x64 server, in its admission; the Mac arm64 app and the Android arm64-v8a APK are checked as built and are not run.",
+  text: "Fork releases run only the Linux x64 server, in its admission; the Mac arm64 app, the Windows arm64 app, and the Android arm64-v8a APK are checked as built and are not run.",
   runbook: "docs/operations/fork-server.md#verification-scope",
 } as const;
 
@@ -46,8 +46,8 @@ export interface PlatformScope {
 /**
  * Each platform's verification scope under FORK_SCOPE_DECISION. Linux x64 is
  * runtime-verified, and only the archive ADMISSION.json admits can be; the
- * Mac and Android packages are build-checked: their jobs inspect them but
- * never run them.
+ * Mac, Windows, and Android packages are build-checked: their jobs inspect
+ * them but never run them.
  */
 export const FORK_VERIFICATION_SCOPE: ReadonlyArray<PlatformScope> = [
   {
@@ -63,6 +63,12 @@ export const FORK_VERIFICATION_SCOPE: ReadonlyArray<PlatformScope> = [
     checks: [
       { job: "build-mac", step: "Check the app's bundle identifier, version, and signature" },
     ],
+  },
+  {
+    platform: "win32",
+    arch: "arm64",
+    runtimeVerified: false,
+    checks: [{ job: "build-win", step: "Check the Windows app's identity and update feed" }],
   },
   {
     platform: "android",
@@ -212,16 +218,15 @@ const toHex = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 /**
- * Reads platform and arch from a release asset's name. Only three shapes are
- * assets: the server archive `t3-<version>-<platform>-<arch>.tar.gz`, the Mac
- * desktop DMG `T3-Code-<version>-arm64.dmg`, and the personal Android APK
- * `T3-Code-<version>-android-arm64-v8a.apk`.
+ * Reads platform and arch from a release asset name: Linux `.tar.gz`, Mac
+ * arm64 `.dmg`, Windows arm64 `.exe`, or personal Android `.apk`.
  */
 export const parseAssetName = (
   version: string,
   file: string,
 ): { readonly platform: string; readonly arch: string } | undefined => {
   if (file === `T3-Code-${version}-arm64.dmg`) return { platform: "darwin", arch: "arm64" };
+  if (file === `T3-Code-${version}-arm64.exe`) return { platform: "win32", arch: "arm64" };
   if (file === `T3-Code-${version}-android-arm64-v8a.apk`) {
     return { platform: "android", arch: "arm64-v8a" };
   }
@@ -257,17 +262,22 @@ export const buildReleaseManifest = Effect.fn("buildReleaseManifest")(function* 
   }
   const assets: Array<ReleaseManifestAsset> = [];
   const updaterAssets: Array<ReleaseAssetFile> = [];
-  const requiredUpdaterFiles = [
+  const requiredMacUpdaterFiles = [
     `T3-Code-${input.version}-arm64.zip`,
     `T3-Code-${input.version}-arm64.zip.blockmap`,
     "atli-mac.yml",
   ];
-  const updaterFiles = [...requiredUpdaterFiles, `T3-Code-${input.version}-arm64.dmg.blockmap`];
+  const macUpdaterFiles = [
+    ...requiredMacUpdaterFiles,
+    `T3-Code-${input.version}-arm64.dmg.blockmap`,
+  ];
+  const requiredWinUpdaterFiles = [`T3-Code-${input.version}-arm64.exe.blockmap`, "atli.yml"];
+  const updaterFiles = [...macUpdaterFiles, ...requiredWinUpdaterFiles];
   for (const asset of input.files.toSorted((left, right) => left.file.localeCompare(right.file))) {
     const parsed = parseAssetName(input.version, asset.file);
     if (!parsed && !updaterFiles.includes(asset.file)) {
       return yield* new ReleaseManifestError({
-        detail: `'${asset.file}' is not named t3-${input.version}-<platform>-<arch>.tar.gz, T3-Code-${input.version}-arm64.dmg, or T3-Code-${input.version}-android-arm64-v8a.apk.`,
+        detail: `'${asset.file}' is not named t3-${input.version}-<platform>-<arch>.tar.gz, T3-Code-${input.version}-arm64.dmg, T3-Code-${input.version}-arm64.exe, or T3-Code-${input.version}-android-arm64-v8a.apk.`,
       });
     }
     if (!SHA256_PATTERN.test(asset.sha256)) {
@@ -298,12 +308,22 @@ export const buildReleaseManifest = Effect.fn("buildReleaseManifest")(function* 
     }
     assets.push({ ...parsed, file: asset.file, size: asset.size, sha256: asset.sha256 });
   }
+  const hasMacUpdater = updaterAssets.some((asset) => macUpdaterFiles.includes(asset.file));
   if (
-    updaterAssets.length > 0 &&
-    requiredUpdaterFiles.some((file) => !updaterAssets.some((asset) => asset.file === file))
+    hasMacUpdater &&
+    requiredMacUpdaterFiles.some((file) => !updaterAssets.some((asset) => asset.file === file))
   ) {
     return yield* new ReleaseManifestError({
       detail: "the Mac updater needs its ZIP, blockmap, and atli-mac.yml.",
+    });
+  }
+  const hasWinUpdater = updaterAssets.some((asset) => requiredWinUpdaterFiles.includes(asset.file));
+  if (
+    hasWinUpdater &&
+    requiredWinUpdaterFiles.some((file) => !updaterAssets.some((asset) => asset.file === file))
+  ) {
+    return yield* new ReleaseManifestError({
+      detail: "the Windows updater needs its blockmap and atli.yml.",
     });
   }
   if (input.mobile) {

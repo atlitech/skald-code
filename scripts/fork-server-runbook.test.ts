@@ -69,7 +69,7 @@ describe("fork server runbook", () => {
     expect(scope).toMatch(/owner decision\s+of 2026-10-06/);
     expect(scope).toMatch(/\*\*Linux x64 server\*\*: runtime-verified\./);
     expect(scope).toMatch(
-      /\*\*Mac arm64 desktop app\*\* and \*\*Android arm64-v8a APK\*\*: build-checked but\s+runtime-unverified\./,
+      /\*\*Mac arm64 desktop app\*\*, \*\*Windows arm64 desktop app\*\*, and \*\*Android arm64-v8a APK\*\*:\s+build-checked but runtime-unverified\./,
     );
     expect(scope).toMatch(/`ADMISSION\.json` names the version and the\s+archive's sha256/);
     expect(scope).toMatch(/`manifest\.json` records this as `verificationScope`/);

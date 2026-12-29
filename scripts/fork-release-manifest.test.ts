@@ -37,6 +37,11 @@ const dmg = {
   size: 91011,
   sha256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
 };
+const win = {
+  file: "T3-Code-0.0.46-atli.1-arm64.exe",
+  size: 101112,
+  sha256: "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+};
 const apk = {
   file: "T3-Code-0.0.46-atli.1-android-arm64-v8a.apk",
   size: 121314,
@@ -70,7 +75,7 @@ it.effect("names the commit, version and every asset, agreeing with SHA256SUMS",
     const release = yield* buildReleaseManifest({
       commit,
       version,
-      files: [linux, dmg, apk],
+      files: [linux, dmg, win, apk],
       admission,
     });
 
@@ -80,12 +85,13 @@ it.effect("names the commit, version and every asset, agreeing with SHA256SUMS",
       { platform: "linux", arch: "x64", ...linux },
       { platform: "android", arch: "arm64-v8a", ...apk },
       { platform: "darwin", arch: "arm64", ...dmg },
+      { platform: "win32", arch: "arm64", ...win },
     ]);
     assert.deepStrictEqual(JSON.parse(release.manifestJson), release.manifest);
 
     const sums = parseSha256Sums(release.sha256sums);
-    assert.strictEqual(sums.size, 3);
-    for (const asset of [linux, dmg, apk]) {
+    assert.strictEqual(sums.size, 4);
+    for (const asset of [linux, dmg, win, apk]) {
       assert.strictEqual(sums.get(asset.file), asset.sha256, asset.file);
     }
   }),
@@ -93,41 +99,55 @@ it.effect("names the commit, version and every asset, agreeing with SHA256SUMS",
 
 it.effect("checksums OTA files without claiming their payload was runtime-verified", () =>
   Effect.gen(function* () {
-    const updaterAssets = [
+    const macUpdaterAssets = [
       "atli-mac.yml",
       `T3-Code-${version}-arm64.zip`,
       `T3-Code-${version}-arm64.zip.blockmap`,
     ].map((file) => ({ ...dmg, file }));
+    const winUpdaterAssets = ["atli.yml", `T3-Code-${version}-arm64.exe.blockmap`].map((file) => ({
+      ...win,
+      file,
+    }));
+    const updaterAssets = [...macUpdaterAssets, ...winUpdaterAssets];
     const release = yield* buildReleaseManifest({
       commit,
       version,
-      files: [linux, dmg, apk, ...updaterAssets],
+      files: [linux, dmg, win, apk, ...updaterAssets],
       admission,
     });
-    assert.lengthOf(release.manifest.updaterAssets!, 3);
-    assert.lengthOf(release.manifest.verificationScope.entries, 3);
+    assert.lengthOf(release.manifest.updaterAssets!, 5);
+    assert.lengthOf(release.manifest.verificationScope.entries, 4);
     const sums = parseSha256Sums(release.sha256sums);
     for (const asset of updaterAssets) assert.equal(sums.get(asset.file), asset.sha256);
-    const failure = yield* Effect.flip(
+    const macFailure = yield* Effect.flip(
       buildReleaseManifest({
         commit,
         version,
-        files: [linux, dmg, apk, updaterAssets[0]!],
+        files: [linux, dmg, win, apk, macUpdaterAssets[0]!],
         admission,
       }),
     );
-    assert.include(failure.message, "ZIP, blockmap, and atli-mac.yml");
+    assert.include(macFailure.message, "ZIP, blockmap, and atli-mac.yml");
+    const winFailure = yield* Effect.flip(
+      buildReleaseManifest({
+        commit,
+        version,
+        files: [linux, dmg, win, apk, winUpdaterAssets[0]!],
+        admission,
+      }),
+    );
+    assert.include(winFailure.message, "blockmap and atli.yml");
   }),
 );
 
 it.effect(
-  "scopes Linux as runtime-verified by its admission, and Mac and Android as build-checked",
+  "scopes Linux as runtime-verified by its admission, and Mac, Windows, and Android as build-checked",
   () =>
     Effect.gen(function* () {
       const release = yield* buildReleaseManifest({
         commit,
         version,
-        files: [linux, dmg, apk],
+        files: [linux, dmg, win, apk],
         admission,
       });
       const scope = release.manifest.verificationScope;
@@ -174,19 +194,32 @@ it.effect(
           status: "build-checked",
           runtimeVerified: false,
         },
+        {
+          platform: "win32",
+          arch: "arm64",
+          file: win.file,
+          checks: [
+            {
+              job: "build-win",
+              step: "Check the Windows app's identity and update feed",
+            },
+          ],
+          status: "build-checked",
+          runtimeVerified: false,
+        },
       ]);
       assert.deepStrictEqual(JSON.parse(release.manifestJson).verificationScope, scope);
     }),
 );
 
-it.effect("refuses a scope table marking Mac or Android runtime-verified", () =>
+it.effect("refuses a scope table marking Mac, Windows, or Android runtime-verified", () =>
   Effect.gen(function* () {
-    for (const platform of ["darwin", "android"]) {
+    for (const platform of ["darwin", "win32", "android"]) {
       const scope = FORK_VERIFICATION_SCOPE.map((entry) =>
         entry.platform === platform ? { ...entry, runtimeVerified: true } : entry,
       );
       const error = yield* Effect.flip(
-        buildReleaseManifest({ commit, version, files: [linux, dmg, apk], admission, scope }),
+        buildReleaseManifest({ commit, version, files: [linux, dmg, win, apk], admission, scope }),
       );
       assert.strictEqual(error._tag, "ReleaseManifestError", platform);
       assert.include(error.detail, "runtime-verified", platform);
@@ -211,7 +244,7 @@ it.effect("refuses a release without a matching admission", () =>
     ];
     for (const record of refused) {
       const error = yield* Effect.flip(
-        buildReleaseManifest({ commit, version, files: [linux, dmg, apk], admission: record }),
+        buildReleaseManifest({ commit, version, files: [linux, dmg, win, apk], admission: record }),
       );
       assert.strictEqual(error._tag, "ReleaseManifestError", JSON.stringify(record));
     }
@@ -224,7 +257,7 @@ it.effect("refuses a scope that marks the admitted Linux archive build-checked",
       entry.platform === "linux" ? { ...entry, runtimeVerified: false } : entry,
     );
     const error = yield* Effect.flip(
-      buildReleaseManifest({ commit, version, files: [linux, dmg, apk], admission, scope }),
+      buildReleaseManifest({ commit, version, files: [linux, dmg, win, apk], admission, scope }),
     );
     assert.strictEqual(error._tag, "ReleaseManifestError");
   }),
@@ -233,9 +266,10 @@ it.effect("refuses a scope that marks the admitted Linux archive build-checked",
 it.effect("refuses a release missing a scoped platform, or carrying an unscoped one", () =>
   Effect.gen(function* () {
     for (const files of [
-      [linux, dmg],
-      [linux, apk],
-      [linux, dmg, apk, { ...linux, file: "t3-0.0.46-atli.1-linux-arm64.tar.gz" }],
+      [linux, dmg, win],
+      [linux, dmg, apk],
+      [linux, win, apk],
+      [linux, dmg, win, apk, { ...linux, file: "t3-0.0.46-atli.1-linux-arm64.tar.gz" }],
     ]) {
       const error = yield* Effect.flip(buildReleaseManifest({ commit, version, files, admission }));
       assert.strictEqual(error._tag, "ReleaseManifestError", JSON.stringify(files));
@@ -258,6 +292,14 @@ it("reads the Mac desktop DMG only under its exact name", () => {
   assert.isUndefined(parseAssetName(version, "T3-Code-0.0.46-atli.1-arm64.dmg.blockmap"));
   assert.isUndefined(parseAssetName(version, "T3-Code-0.0.46-atli.1-arm64.zip"));
   assert.isUndefined(parseAssetName(version, "t3-code-0.0.46-atli.1-arm64.dmg"));
+});
+
+it("reads the Windows desktop installer only under its exact name", () => {
+  assert.deepStrictEqual(parseAssetName(version, win.file), { platform: "win32", arch: "arm64" });
+  assert.isUndefined(parseAssetName(version, "T3-Code-0.0.46-atli.2-arm64.exe"));
+  assert.isUndefined(parseAssetName(version, "T3-Code-0.0.46-atli.1-x64.exe"));
+  assert.isUndefined(parseAssetName(version, "T3-Code-0.0.46-atli.1-arm64.exe.blockmap"));
+  assert.isUndefined(parseAssetName(version, "t3-code-0.0.46-atli.1-arm64.exe"));
 });
 
 it("reads the personal Android APK only under its exact name", () => {
@@ -308,6 +350,7 @@ const writeRelease = (admissionJson: (record: AdmissionRecord) => string | undef
     for (const [file, contents] of [
       [linux.file, "linux archive"],
       [dmg.file, "mac dmg"],
+      [win.file, "win exe"],
       [apk.file, "android apk"],
     ] as const) {
       yield* fs.writeFileString(path.join(dir, file), contents);
@@ -352,7 +395,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCryptoServices.layer))(
         const manifest = JSON.parse(result.manifest!);
         assert.deepStrictEqual(
           manifest.assets.map((asset: { file: string }) => asset.file),
-          [linux.file, apk.file, dmg.file],
+          [linux.file, apk.file, dmg.file, win.file],
         );
         assert.strictEqual(manifest.verificationScope.entries[0].runtimeVerified, true);
       }),
@@ -409,16 +452,16 @@ it.effect(
       const release = yield* buildReleaseManifest({
         commit,
         version,
-        files: [linux, dmg],
+        files: [linux, dmg, win],
         admission,
         mobile,
       });
       assert.deepEqual(release.manifest.mobile, mobile);
-      assert.lengthOf(release.manifest.assets, 2);
-      assert.lengthOf(release.manifest.verificationScope.entries, 2);
+      assert.lengthOf(release.manifest.assets, 3);
+      assert.lengthOf(release.manifest.verificationScope.entries, 3);
       assert.notInclude(release.sha256sums, ".apk");
       for (const change of [
-        { files: [linux, dmg, apk] },
+        { files: [linux, dmg, win, apk] },
         {
           mobile: {
             ...mobile,
@@ -456,7 +499,7 @@ it.effect(
           buildReleaseManifest({
             commit,
             version,
-            files: [linux, dmg],
+            files: [linux, dmg, win],
             admission,
             mobile,
             ...change,
@@ -483,7 +526,7 @@ it.effect(
       const built = yield* buildReleaseManifest({
         commit,
         version,
-        files: [linux, dmg, apk],
+        files: [linux, dmg, win, apk],
         admission,
         mobile: native,
       });
@@ -496,7 +539,7 @@ it.effect(
           buildReleaseManifest({
             commit,
             version,
-            files: [linux, dmg, apk],
+            files: [linux, dmg, win, apk],
             admission,
             mobile: {
               ...native,

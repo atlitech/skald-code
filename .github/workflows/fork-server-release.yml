@@ -346,6 +346,125 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Cross-builds the unsigned Windows arm64 NSIS installer (Skald Code,
+  # tech.atli.skaldcode) on Ubuntu using cargo-xwin for the resource monitor.
+  # Checked for its arm64 executable, version, and fork update feed, never run here.
+  build-win:
+    name: Build Windows arm64 desktop app
+    needs: guard
+    if: github.repository_id == '1406026313' && github.ref == 'refs/heads/atli'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      # Public T3 Connect identifiers baked into the desktop, server, and web bundles.
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL }}
+      T3CODE_DESKTOP_VERSION: ${{ needs.guard.outputs.version }}
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: atlitech/skald-code
+      T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+      VERSION: ${{ needs.guard.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install dependencies
+        run: vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Align package versions to release version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Cache resource monitor
+        id: resource_monitor_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: native/resource-monitor/target/aarch64-pc-windows-msvc/release/t3-resource-monitor.exe
+          key: resource-monitor-aarch64-pc-windows-msvc-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-pc-windows-msvc
+
+      - name: Install cargo-xwin
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-xwin@0.23.1
+
+      - name: Build resource monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v clang-cl >/dev/null || ! command -v lld-link >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y clang lld
+          fi
+          cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target aarch64-pc-windows-msvc
+
+      - name: Build Windows arm64 installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/win-stage"
+          TMPDIR="$RUNNER_TEMP/win-stage" T3CODE_DESKTOP_KEEP_STAGE=true vp run dist:desktop:win:arm64
+
+      - name: Check the Windows app's identity and update feed
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          unpacked=("$RUNNER_TEMP/win-stage"/t3code-desktop-win-stage-*/app/dist/win-arm64-unpacked)
+          if (( ${#unpacked[@]} != 1 )); then
+            echo "::error::Expected one win-arm64-unpacked directory; found ${#unpacked[@]}."
+            exit 1
+          fi
+          node scripts/fork-win-identity.ts \
+            --unpacked-dir "${unpacked[0]}" \
+            --release-dir release \
+            --release-version "$VERSION"
+
+      - name: Attest Windows installer provenance
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: |
+            release/T3-Code-${{ needs.guard.outputs.version }}-arm64.exe
+            release/T3-Code-${{ needs.guard.outputs.version }}-arm64.exe.blockmap
+            release/atli.yml
+
+      # publish downloads every `release-*` artifact into one directory.
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-win32-arm64
+          path: |
+            release/T3-Code-${{ needs.guard.outputs.version }}-arm64.exe
+            release/T3-Code-${{ needs.guard.outputs.version }}-arm64.exe.blockmap
+            release/atli.yml
+          if-no-files-found: error
+          retention-days: 7
+
   mobile-plan:
     name: Plan mobile delivery from distributed baselines
     needs: guard
@@ -618,7 +737,7 @@ jobs:
   # A failed run needs a new version; published releases never change.
   publish:
     name: Publish release
-    needs: [guard, build-linux, admission, build-mac, build-android, test-full]
+    needs: [guard, build-linux, admission, build-mac, build-win, build-android, test-full]
     if: github.repository_id == '1406026313'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

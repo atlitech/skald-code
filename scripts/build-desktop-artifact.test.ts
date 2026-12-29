@@ -390,6 +390,37 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("publishes fork Windows updates to the atli prerelease channel with Skald appId", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.1.8-atli.1",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(config.appId, DESKTOP_APP_ID);
+      assert.deepStrictEqual(config.publish, [
+        {
+          provider: "github",
+          owner: "atlitech",
+          repo: "skald-code",
+          releaseType: "prerelease",
+          channel: "atli",
+        },
+      ]);
+      assert.deepStrictEqual((config.win as { target: string[] }).target, ["nsis"]);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "atlitech/skald-code" } }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("omits update feeds for pull request preview builds", () =>
     Effect.gen(function* () {
       const preview = yield* createBuildConfig(
@@ -1110,9 +1141,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.gen(function* () {
       const signedWinConfig = (hostPlatform: string) =>
         createBuildConfig("win", "nsis", "1.2.3", true, false, undefined, undefined).pipe(
-          Effect.tap((config) =>
-            Effect.sync(() => assert.equal(config.appId, "com.t3tools.t3code")),
-          ),
+          Effect.tap((config) => Effect.sync(() => assert.equal(config.appId, DESKTOP_APP_ID))),
           Effect.map((config) => config.win as Record<string, unknown>),
           Effect.provideService(HostProcess.Platform, hostPlatform),
         );

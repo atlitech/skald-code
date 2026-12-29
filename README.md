@@ -18,8 +18,9 @@ compatible across updates.
 
 Use this fork's [releases](https://github.com/atlitech/skald-code/releases) and
 [installation and release guide](docs/operations/fork-server.md). Releases include
-the Linux server, macOS desktop app, and personal Android app; the personal iOS
-app is distributed through TestFlight. Fork versions use the `-atli.N` suffix.
+the Linux server, macOS and Windows arm64 desktop apps, and personal Android app;
+the personal iOS app is distributed through TestFlight. Fork versions use the
+`-atli.N` suffix.
 
 The public T3 Code website, app stores, and package-manager distributions install
 upstream T3 Code. They are separate from Skald Code's internal releases.

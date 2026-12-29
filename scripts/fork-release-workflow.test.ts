@@ -127,7 +127,9 @@ describe("fork server release workflow", () => {
 
   it("guards, builds, and publishes in separate jobs", () => {
     const names = [...jobs().keys()];
-    expect(names).toEqual(expect.arrayContaining(["guard", "build-linux", "build-mac", "publish"]));
+    expect(names).toEqual(
+      expect.arrayContaining(["guard", "build-linux", "build-mac", "build-win", "publish"]),
+    );
     expect(buildJobs().length).toBeGreaterThan(0);
   });
 
@@ -155,10 +157,59 @@ describe("fork server release workflow", () => {
     expect(needsOf(job("publish"))).toContain("test-full");
   });
 
-  it("publishes nothing unless the Mac desktop app built", () => {
+  it("publishes nothing unless the Mac and Windows desktop apps built", () => {
     expect(needsOf(job("publish"))).toEqual(
-      expect.arrayContaining(["guard", "build-linux", "admission", "build-mac"]),
+      expect.arrayContaining(["guard", "build-linux", "admission", "build-mac", "build-win"]),
     );
+  });
+
+  it("cross-builds the Windows arm64 installer on Ubuntu, checks its identity, then attests and uploads it", () => {
+    const body = job("build-win");
+    expect(runsOn(body)).toBe("ubuntu-24.04");
+    expect(ifOf(body)).toBe(
+      "github.repository_id == '1406026313' && github.ref == 'refs/heads/atli'",
+    );
+    expect(needsOf(body)).toContain("guard");
+
+    const env = jobMap(body, "env");
+    for (const name of [
+      "T3CODE_CLERK_PUBLISHABLE_KEY",
+      "T3CODE_CLERK_JWT_TEMPLATE",
+      "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
+      "T3CODE_RELAY_URL",
+    ]) {
+      expect(env.get(name), name).toBe(`\${{ vars.${name} }}`);
+    }
+    expect(env.get("T3CODE_DESKTOP_VERSION")).toBe("${{ needs.guard.outputs.version }}");
+    expect(env.get("T3CODE_DESKTOP_UPDATE_REPOSITORY")).toBe("atlitech/skald-code");
+    expect(env.get("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR")).toBe('"true"');
+    for (const [name, value] of env) expect(value, name).not.toMatch(/secrets\./);
+
+    const steps = stepsOf(body);
+    const rust = stepIndex(steps, /targets: aarch64-pc-windows-msvc/);
+    const xwin = stepIndex(steps, /tool: cargo-xwin@/);
+    const monitor = stepIndex(steps, /cargo xwin build --locked --release/);
+    const build = stepIndex(steps, /T3CODE_DESKTOP_KEEP_STAGE=true vp run dist:desktop:win:arm64/);
+    const identity = stepIndex(steps, /node scripts\/fork-win-identity\.ts/);
+    const attest = stepIndex(steps, ATTEST);
+    const upload = stepIndex(steps, /uses: actions\/upload-artifact@/);
+    expect(xwin).toBeGreaterThan(rust);
+    expect(monitor).toBeGreaterThan(xwin);
+    expect(build).toBeGreaterThan(monitor);
+    expect(identity).toBeGreaterThan(build);
+    expect(attest).toBeGreaterThan(identity);
+    expect(upload).toBeGreaterThan(attest);
+
+    const exe = "release/T3-Code-${{ needs.guard.outputs.version }}-arm64.exe";
+    expect(steps[upload]).toMatch(/name: release-win32-arm64\n/);
+    for (const step of [steps[attest]!, steps[upload]!]) {
+      expect(step).toContain(exe);
+      expect(step).toContain(
+        "release/T3-Code-${{ needs.guard.outputs.version }}-arm64.exe.blockmap",
+      );
+      expect(step).toContain("release/atli.yml");
+    }
+    expect(steps[upload]).toMatch(/if-no-files-found: error/);
   });
 
   it("builds the Mac arm64 DMG from the guarded commit on a GitHub-hosted macOS runner", () => {
