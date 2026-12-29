@@ -279,8 +279,8 @@ const PackageScripts = Schema.fromJsonString(
 );
 const decodePackageScripts = Schema.decodeEffect(PackageScripts);
 
-// A task has a `command`; the Vitest options beside it, also named `test`, do not.
-const TEST_TASK = /\btest: \{\s*command:/;
+// A task has a `command` (possibly conditional); the Vitest options beside it, also named `test`, do not.
+const TEST_TASK = /\btest:\s*(?:[^{;]*\?\s*)?\{\s*command:/;
 
 /** Repository-relative directories of the tracked packages with a `test` script or Vite+ task. */
 const testedPackageDirs = Effect.gen(function* () {
