@@ -189,7 +189,11 @@ describe("fork server release workflow", () => {
     const rust = stepIndex(steps, /targets: aarch64-pc-windows-msvc/);
     const xwin = stepIndex(steps, /tool: cargo-xwin@/);
     const monitor = stepIndex(steps, /cargo xwin build --locked --release/);
-    const build = stepIndex(steps, /T3CODE_DESKTOP_KEEP_STAGE=true vp run dist:desktop:win:arm64/);
+    const build = stepIndex(
+      steps,
+      /T3CODE_DESKTOP_SKIP_BUILD=true T3CODE_DESKTOP_KEEP_STAGE=true vp run dist:desktop:win:arm64/,
+    );
+    expect(steps[build]).toContain('APP_VERSION="$VERSION" vp run build:desktop:bundle');
     const identity = stepIndex(steps, /node scripts\/fork-win-identity\.ts/);
     const attest = stepIndex(steps, ATTEST);
     const upload = stepIndex(steps, /uses: actions\/upload-artifact@/);

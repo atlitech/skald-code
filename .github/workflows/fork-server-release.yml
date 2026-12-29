@@ -427,8 +427,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          APP_VERSION="$VERSION" vp run build:desktop:bundle
           mkdir -p "$RUNNER_TEMP/win-stage"
-          TMPDIR="$RUNNER_TEMP/win-stage" T3CODE_DESKTOP_KEEP_STAGE=true vp run dist:desktop:win:arm64
+          TMPDIR="$RUNNER_TEMP/win-stage" T3CODE_DESKTOP_SKIP_BUILD=true T3CODE_DESKTOP_KEEP_STAGE=true vp run dist:desktop:win:arm64
 
       - name: Check the Windows app's identity and update feed
         shell: bash
