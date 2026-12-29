@@ -104,9 +104,10 @@ async function prepareStreamScripts() {
 module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]).then(
   () => {
     if (ciCacheDirectory) {
-      // Uniwind replaces cacheStores; Expo's store also respects Uniwind's CSS skipCache marker.
+      // Uniwind replaces cacheStores in metro.base.js; restore Expo's persistent store, which also respects Uniwind's CSS skipCache marker.
+      const { getDefaultConfig } = require("expo/metro-config");
       config.cacheStores = observeAndroidCiMetroCache(
-        config.cacheStores,
+        getDefaultConfig(__dirname).cacheStores,
         ciCacheDirectory,
         config.cacheVersion,
       );
